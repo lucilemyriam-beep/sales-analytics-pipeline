@@ -45,6 +45,15 @@ The architecture separates data extraction, cloud storage, data transformation, 
 
 The architecture separates data extraction, storage, transformation, orchestration, and visualization into distinct components.
 
+### 4.1 Entity Relationship Diagram (ERD)
+
+The Entity Relationship Diagram illustrates the logical data model, key entities, and relationships supporting the Sales Analytics Pipeline across the data warehouse.
+
+The data model supports CRM activity processing, user mapping, lead enrichment, and business performance reporting.
+<img width="1193" height="1057" alt="image" src="https://github.com/user-attachments/assets/a2016541-72e6-4373-b932-53cc9f928a39" />
+<img width="789" height="1159" alt="image" src="https://github.com/user-attachments/assets/2b2ac141-d2e5-47d6-a647-bad1355a3e6c" />
+<img width="746" height="1155" alt="image" src="https://github.com/user-attachments/assets/73d13f02-7203-4782-8211-622465f92f41" />
+
 ## 5. Medallion Architecture
 
 ### Bronze Layer — Raw Data
