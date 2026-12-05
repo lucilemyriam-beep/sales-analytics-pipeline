@@ -35,21 +35,13 @@ The solution integrates PostgreSQL, AWS cloud services, Snowflake Medallion Arch
 
 ## 4. System Architecture
 
-```mermaid
-flowchart TD
-    A[PostgreSQL Source Database] --> B[AWS Glue Python Shell]
-    C[AWS Secrets Manager] --> B
-    D[Amazon EventBridge] --> B
-    B --> E[Amazon S3 Landing Zone]
-    B --> F[Amazon CloudWatch]
-    E --> G[Snowflake External Stage]
-    G --> H[Bronze Layer]
-    H --> I[Silver Layer]
-    I --> J[Gold Layer]
-    J --> K[Streamlit Dashboard]
-    L[Snowflake Scheduled Task] --> H
-    L --> M[Pipeline Execution Log]
-```
+The following Draw.io architecture diagram illustrates the end-to-end system design of the Sales Analytics Pipeline.
+
+<img width="1173" height="951" alt="image" src="https://github.com/user-attachments/assets/62a96380-a49f-46b4-90b2-daaed66cffc3" />
+
+
+The architecture separates data extraction, cloud storage, data transformation, workflow orchestration, data quality management, and business intelligence reporting into distinct components.
+
 
 The architecture separates data extraction, storage, transformation, orchestration, and visualization into distinct components.
 
