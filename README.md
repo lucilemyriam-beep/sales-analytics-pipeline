@@ -1,0 +1,218 @@
+# Sales Analytics Pipeline
+
+## 1. Project Overview
+
+This project implements an end-to-end automated data engineering pipeline designed to transform raw Customer Relationship Management (CRM) data into actionable sales performance insights.
+
+The solution integrates PostgreSQL, AWS cloud services, Snowflake Medallion Architecture, and Streamlit to support centralized data processing, automated reporting, and business intelligence.
+
+## 2. Business Objectives
+
+- Automate daily sales data extraction and processing.
+- Centralize CRM data within a cloud data warehouse.
+- Improve data quality through cleaning, transformation, and deduplication.
+- Provide actionable insights into sales team performance.
+- Monitor appointment bookings, attendance, conversions, and sales.
+- Reduce manual reporting and data processing efforts.
+
+## 3. Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| PostgreSQL | Source database |
+| Python | Data extraction and processing |
+| AWS Glue | Automated extraction jobs |
+| Amazon S3 | Raw data landing zone |
+| AWS Secrets Manager | Secure credential management |
+| AWS IAM | Access management |
+| Amazon EventBridge | Daily extraction scheduling |
+| Amazon CloudWatch | AWS execution monitoring |
+| Snowflake | Cloud data warehouse |
+| SQL | Data transformation and analytics |
+| Snowflake Tasks | Scheduled warehouse processing |
+| Streamlit | Interactive analytics dashboard |
+| GitHub | Version control and project documentation |
+
+## 4. System Architecture
+
+```mermaid
+flowchart TD
+    A[PostgreSQL Source Database] --> B[AWS Glue Python Shell]
+    C[AWS Secrets Manager] --> B
+    D[Amazon EventBridge] --> B
+    B --> E[Amazon S3 Landing Zone]
+    B --> F[Amazon CloudWatch]
+    E --> G[Snowflake External Stage]
+    G --> H[Bronze Layer]
+    H --> I[Silver Layer]
+    I --> J[Gold Layer]
+    J --> K[Streamlit Dashboard]
+    L[Snowflake Scheduled Task] --> H
+    L --> M[Pipeline Execution Log]
+```
+
+The architecture separates data extraction, storage, transformation, orchestration, and visualization into distinct components.
+
+## 5. Medallion Architecture
+
+### Bronze Layer — Raw Data
+
+The Bronze layer stores raw CRM records extracted from PostgreSQL and delivered through Amazon S3.
+
+Source entities include:
+
+- Lead activities
+- Custom activities
+- CRM users
+- Leads
+
+Raw JSON records are stored using Snowflake VARIANT columns alongside ingestion timestamps.
+
+### Silver Layer — Cleaned and Transformed Data
+
+The Silver layer processes raw data into structured analytical datasets.
+
+Transformation operations include:
+
+- Malformed JSON repair
+- JSON parsing and flattening
+- Data type conversion
+- MD5 hash generation
+- CRM user mapping
+- Custom activity mapping
+- Email activity processing
+- Lead activity enrichment
+
+### Gold Layer — Business Analytics
+
+The Gold layer provides business-ready analytical views supporting sales performance reporting.
+
+Historical activity deduplication and business logic are applied to support reporting and performance analysis.
+
+## 6. Business Intelligence Dashboard
+
+The Streamlit application provides four analytical reports.
+
+### Inbound Setter Daily Report
+
+Tracks inbound appointments, attendance, strategy call bookings, conversions, and sales performance.
+
+### Outbound Setter Daily Report
+
+Tracks outbound prospecting, dialing activities, appointments, attendance, conversions, and sales performance.
+
+### Closer Monthly Report
+
+Provides monthly insights into closer performance and sales outcomes.
+
+### Objections Faced Daily Report
+
+Supports the analysis of sales objections encountered during customer interactions.
+
+## 7. Pipeline Automation
+
+The pipeline is configured for scheduled daily execution.
+
+| Process | Eastern Time | Central Time |
+|---|---|---|
+| Source database refresh | 7:30 AM | 6:30 AM |
+| AWS Glue extraction | 8:00 AM | 7:00 AM |
+| Snowflake processing | 9:15 AM | 8:15 AM |
+
+AWS Glue generates extraction manifests and completion markers in Amazon S3.
+
+Snowflake scheduled tasks coordinate warehouse processing through stored procedures. Pipeline execution logs capture processing status, batch identifiers, timestamps, and error messages.
+
+## 8. Data Quality and Validation
+
+The project incorporates data quality and monitoring mechanisms, including:
+
+- Extraction manifest inspection
+- Historical record count reconciliation
+- JSON validation and repair
+- MD5 hash generation
+- Activity deduplication
+- Transformation validation
+- Pipeline execution logging
+- Dashboard verification
+
+The automated pipeline is undergoing seven-day operational validation.
+
+## 9. Repository Structure
+
+```text
+sales-analytics-pipeline/
+├── README.md
+├── .gitignore
+├── architecture/
+├── aws/
+├── snowflake/
+│   ├── bronze/
+│   ├── silver/
+│   ├── gold/
+│   └── automation/
+├── streamlit/
+├── validation/
+├── screenshots/
+└── documentation/
+```
+
+## 10. Security and Access Management
+
+The project uses AWS Secrets Manager, IAM roles, and Snowflake storage integration to support secure access to cloud resources.
+
+Database passwords, access keys, confidential CRM records, and personally identifiable information are excluded from this repository.
+
+## 11. Seven-Day Pipeline Validation
+
+Planned validation period: December 5–11, 2026.
+
+| Day | Date | Validation Status |
+|---|---|---|
+| Day 1 | December 5, 2026 | Pending |
+| Day 2 | December 6, 2026 | Pending |
+| Day 3 | December 7, 2026 | Pending |
+| Day 4 | December 8, 2026 | Pending |
+| Day 5 | December 9, 2026 | Pending |
+| Day 6 | December 10, 2026 | Pending |
+| Day 7 | December 11, 2026 | Pending |
+
+Execution evidence and validation results will be added as scheduled runs are completed and verified.
+
+## 12. Skills Demonstrated
+
+- End-to-end data pipeline development
+- Cloud data engineering
+- Python programming
+- SQL development
+- ETL and ELT workflows
+- Data warehouse architecture
+- Medallion Architecture
+- Data modeling
+- JSON processing
+- Data quality management
+- Workflow orchestration
+- Business intelligence
+- Technical documentation
+- Version control
+
+## 13. Project Status
+
+- Data extraction: Implemented
+- Cloud storage integration: Implemented
+- Bronze layer: Implemented
+- Silver layer: Implemented
+- Gold layer: Implemented
+- Streamlit dashboard: Implemented
+- Automated scheduling: Enabled
+- Seven-day pipeline validation: Pending verification
+- Final documentation: In progress
+- SME review: Pending
+
+## 14. Author
+
+**Myriam**
+
+Data Engineering Student — Data Engineer Academy
+
+This project demonstrates the practical implementation of cloud-based data engineering, automated data processing, and business intelligence reporting.
