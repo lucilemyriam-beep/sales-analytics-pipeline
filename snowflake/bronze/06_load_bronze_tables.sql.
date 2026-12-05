@@ -1,0 +1,117 @@
+-- SALES ANALYTICS PIPELINE
+-- PHASE 3: DEVELOPMENT AND DEPLOYMENT
+-- Load raw S3 data into Bronze tables
+
+USE ROLE ACCOUNTADMIN;
+USE WAREHOUSE COMPUTE_WH;
+USE DATABASE SALES_ANALYTICS;
+USE SCHEMA BRONZE;
+
+-- Load Table 1: Close CRM users
+
+COPY INTO CLOSE_CRM_USERS_RAW (
+    JSON_OBJECT,
+    INSERT_DATE
+)
+FROM (
+    SELECT
+        $1:raw_data,
+        $1:insert_date::TIMESTAMP_NTZ
+    FROM @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=close_crm_users_raw/batch=20261202T190140_cbc19b42/
+)
+FILES = ('sample.ndjson')
+ON_ERROR = 'ABORT_STATEMENT';
+
+-- Verify the number of loaded records
+
+SELECT COUNT(*) AS TOTAL_RECORDS
+FROM CLOSE_CRM_USERS_RAW;
+
+-- Inspect loaded Bronze data
+
+SELECT *
+FROM CLOSE_CRM_USERS_RAW
+LIMIT 5;
+
+-- Identify Custom Activities source files
+
+LIST @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=custom_activites_raw/;
+
+-- Load Table 2: Custom Activites
+
+COPY INTO CUSTOM_ACTIVITIES_RAW (
+    JSON_OBJECT,
+    INSERT_DATE
+)
+FROM (
+    SELECT
+        $1:raw_data,
+        $1:insert_date::TIMESTAMP_NTZ
+    FROM @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=custom_activites_raw/
+)
+ON_ERROR = 'ABORT_STATEMENT';
+
+-- Verify Custom Activities record count
+
+SELECT COUNT(*) AS TOTAL_RECORDS
+FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW;
+
+-- Identify Lead Activities source files
+
+LIST @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=lead_activites_raw/;
+
+-- Load Table 3: Lead Activities
+
+COPY INTO LEAD_ACTIVITIES_RAW (
+    JSON_OBJECT,
+    INSERT_DATE
+)
+FROM (
+    SELECT
+        $1:raw_data,
+        $1:insert_date::TIMESTAMP_NTZ
+    FROM @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=lead_activites_raw/batch=20261202T190140_cbc19b42/
+)
+FILES = ('sample.ndjson')
+ON_ERROR = 'ABORT_STATEMENT';
+
+-- Verify Lead Activities record count
+
+SELECT COUNT(*) AS TOTAL_RECORDS
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW;
+
+-- Inspect loaded Lead Activities data
+
+SELECT *
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW
+LIMIT 5;
+
+-- Identify Leads source files
+
+LIST @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=leads_raw/;
+
+-- Load Table 4: Leads
+
+COPY INTO SALES_ANALYTICS.BRONZE.LEADS_RAW (
+    JSON_OBJECT,
+    INSERT_DATE
+)
+FROM (
+    SELECT
+        $1:raw_data,
+        $1:insert_date::TIMESTAMP_NTZ
+    FROM @SALES_ANALYTICS.BRONZE.SALES_ANALYTICS_S3_STAGE/date=2026-12-02/source=leads_raw/batch=20261202T190140_cbc19b42/
+)
+FILES = ('sample.ndjson')
+ON_ERROR = 'ABORT_STATEMENT';
+
+-- Verify Leads record count
+
+SELECT COUNT(*) AS TOTAL_RECORDS
+FROM SALES_ANALYTICS.BRONZE.LEADS_RAW;
+
+-- Inspect loaded Leads data
+
+SELECT *
+FROM SALES_ANALYTICS.BRONZE.LEADS_RAW
+LIMIT 5;
