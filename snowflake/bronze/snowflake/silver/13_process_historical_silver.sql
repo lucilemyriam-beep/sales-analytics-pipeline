@@ -1,0 +1,2872 @@
+-- STEP 11.19.1
+-- Identify historical lead activity types
+
+USE DATABASE SALES_ANALYTICS;
+USE SCHEMA SILVER;
+USE WAREHOUSE COMPUTE_WH;
+
+SELECT
+    F.VALUE:"_type"::VARCHAR AS ACTIVITY_TYPE,
+    COUNT(*) AS TOTAL_ACTIVITIES,
+    COUNT(F.VALUE:"custom_activity_id"::VARCHAR)
+        AS CUSTOM_ID_COUNT
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW B,
+LATERAL FLATTEN(INPUT => B.JSON_OBJECT:"data") F
+GROUP BY 1
+ORDER BY TOTAL_ACTIVITIES DESC;
+
+-- STEP 11.19.2
+-- Identify actual custom activity JSON fields
+
+SELECT
+    F.VALUE:"id"::VARCHAR AS ACTIVITY_ID,
+    F.VALUE:"_type"::VARCHAR AS ACTIVITY_TYPE,
+    OBJECT_KEYS(F.VALUE) AS AVAILABLE_FIELDS,
+    F.VALUE AS CUSTOM_ACTIVITY_JSON
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW B,
+LATERAL FLATTEN(INPUT => B.JSON_OBJECT:"data") F
+WHERE F.VALUE:"_type"::VARCHAR = 'CustomActivity'
+LIMIT 5;
+
+-- STEP 11.19.3
+-- Identify custom activity field names and values
+
+WITH CUSTOM_SAMPLE AS (
+    SELECT
+        F.VALUE AS ACTIVITY_JSON
+    FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW B,
+    LATERAL FLATTEN(INPUT => B.JSON_OBJECT:"data") F
+    WHERE F.VALUE:"_type"::VARCHAR = 'CustomActivity'
+    LIMIT 1
+)
+
+SELECT
+    F.KEY AS FIELD_NAME,
+    TYPEOF(F.VALUE) AS DATA_TYPE,
+    F.VALUE AS FIELD_VALUE
+FROM CUSTOM_SAMPLE C,
+LATERAL FLATTEN(INPUT => C.ACTIVITY_JSON) F
+ORDER BY F.KEY;
+
+-- STEP 11.19.4
+-- Validate correct custom activity identifier
+
+SELECT
+    COUNT(*) AS TOTAL_CUSTOM_ACTIVITIES,
+
+    COUNT(
+        F.VALUE:"custom_activity_type_id"::VARCHAR
+    ) AS VALID_CUSTOM_ACTIVITY_IDS,
+
+    COUNT(*) - COUNT(
+        F.VALUE:"custom_activity_type_id"::VARCHAR
+    ) AS MISSING_CUSTOM_ACTIVITY_IDS,
+
+    COUNT(DISTINCT
+        F.VALUE:"custom_activity_type_id"::VARCHAR
+    ) AS UNIQUE_CUSTOM_ACTIVITY_TYPES
+
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW B,
+LATERAL FLATTEN(INPUT => B.JSON_OBJECT:"data") F
+
+WHERE F.VALUE:"_type"::VARCHAR = 'CustomActivity';
+
+-- STEP 11.19.5
+-- Populate historical lead activities into Silver staging
+
+INSERT OVERWRITE INTO
+    SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+    (JSON_OBJECT, INSERT_DATE)
+
+SELECT
+    F.VALUE AS JSON_OBJECT,
+    B.INSERT_DATE
+
+FROM SALES_ANALYTICS.BRONZE.LEAD_ACTIVITIES_RAW B,
+LATERAL FLATTEN(INPUT => B.JSON_OBJECT:"data") F;
+
+-- STEP 11.19.6
+-- Validate historical Silver staging records
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(JSON_OBJECT:"id"::VARCHAR)
+        AS VALID_ACTIVITY_IDS,
+
+    COUNT(DISTINCT JSON_OBJECT:"id"::VARCHAR)
+        AS UNIQUE_ACTIVITY_IDS,
+
+    COUNT(JSON_OBJECT:"lead_id"::VARCHAR)
+        AS VALID_LEAD_IDS,
+
+    COUNT(DISTINCT JSON_OBJECT:"lead_id"::VARCHAR)
+        AS UNIQUE_LEADS,
+
+    COUNT_IF(
+        JSON_OBJECT:"_type"::VARCHAR = 'CustomActivity'
+    ) AS TOTAL_CUSTOM_ACTIVITIES,
+
+    COUNT(JSON_OBJECT:"custom_activity_type_id"::VARCHAR)
+        AS VALID_CUSTOM_ACTIVITY_IDS,
+
+    COUNT(INSERT_DATE)
+        AS VALID_INSERT_DATES
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED_TRANSIENT;
+
+
+-- STEP 11.19.7
+-- Populate historical processed lead activities
+
+INSERT OVERWRITE INTO
+    SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED
+(
+    ACTIVITY_ID,
+    LEAD_ID,
+    CONTACT_ID,
+    USER_ID,
+    TYPE,
+    TEXT,
+    CREATED_BY_NAME,
+    UPDATED_BY_NAME,
+    ATTENDEES,
+    CUSTOM_ACTIVITY_ID,
+    MEETING_STARTS_AT,
+    MEETING_END_AT,
+    MEETING_STATUS,
+    ACTIVITY_AT,
+    DATE_CREATED,
+    DATE_UPDATED,
+    CREATED_BY_USER,
+    UPDATED_BY_USER,
+    MD5_HASH,
+    INSERT_DATE,
+    UPDATE_DATE
+)
+
+SELECT
+    JSON_OBJECT:"id"::VARCHAR,
+    JSON_OBJECT:"lead_id"::VARCHAR,
+    JSON_OBJECT:"contact_id"::VARCHAR,
+    JSON_OBJECT:"user_id"::VARCHAR,
+    JSON_OBJECT:"_type"::VARCHAR,
+    JSON_OBJECT:"text"::VARCHAR,
+    JSON_OBJECT:"created_by_name"::VARCHAR,
+    JSON_OBJECT:"updated_by_name"::VARCHAR,
+    JSON_OBJECT:"attendees",
+
+    -- Corrected custom activity identifier
+    JSON_OBJECT:"custom_activity_type_id"::VARCHAR,
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"starts_at"::VARCHAR
+    ),
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"ends_at"::VARCHAR
+    ),
+
+    JSON_OBJECT:"status"::VARCHAR,
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"activity_at"::VARCHAR
+    ),
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"date_created"::VARCHAR
+    ),
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"date_updated"::VARCHAR
+    ),
+
+    JSON_OBJECT:"created_by"::VARCHAR,
+    JSON_OBJECT:"updated_by"::VARCHAR,
+
+    MD5(TO_JSON(JSON_OBJECT)),
+
+    INSERT_DATE,
+    CURRENT_TIMESTAMP()::TIMESTAMP_NTZ
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED_TRANSIENT;
+
+-- STEP 11.19.8
+-- Validate historical processed lead activities
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(ACTIVITY_ID) AS VALID_ACTIVITY_IDS,
+
+    COUNT(DISTINCT ACTIVITY_ID) AS UNIQUE_ACTIVITY_IDS,
+
+    COUNT(DISTINCT LEAD_ID) AS UNIQUE_LEADS,
+
+    COUNT_IF(TYPE = 'CustomActivity')
+        AS TOTAL_CUSTOM_ACTIVITIES,
+
+    COUNT(CUSTOM_ACTIVITY_ID)
+        AS VALID_CUSTOM_ACTIVITY_IDS,
+
+    COUNT(MD5_HASH) AS VALID_MD5_HASHES,
+
+    COUNT(ACTIVITY_AT) AS VALID_ACTIVITY_DATES,
+
+    COUNT(INSERT_DATE) AS VALID_INSERT_DATES,
+
+    COUNT_IF(TYPE = 'Meeting')
+        AS TOTAL_MEETINGS,
+
+    COUNT_IF(
+        TYPE = 'Meeting'
+        AND MEETING_STARTS_AT IS NOT NULL
+    ) AS VALID_MEETING_STARTS,
+
+    COUNT_IF(
+        TYPE = 'Meeting'
+        AND MEETING_END_AT IS NOT NULL
+    ) AS VALID_MEETING_ENDS,
+
+    COUNT_IF(
+        TYPE = 'Meeting'
+        AND MEETING_STATUS IS NOT NULL
+    ) AS VALID_MEETING_STATUSES
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED;
+
+-- STEP 11.19.9
+-- Populate historical email activities
+
+INSERT OVERWRITE INTO
+    SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_EMAIL
+(
+    LEAD_ID,
+    ACTIVITY_AT,
+    ATTACHMENTS_JSON,
+    BODY_TEXT,
+    DATE_CREATED,
+    DATE_UPDATED,
+    DIRECTION,
+    ENVELOPE_JSON,
+    SENDER_JSON,
+    ACTIVITY_ID,
+    OPENS_JSON,
+    SENDER,
+    STATUS,
+    SUBJECT,
+    JSON_PAYLOAD,
+    USER_ID,
+    USER_NAME,
+    TEMPLATE_ID,
+    TEMPLATE_NAME,
+    DATE_SENT,
+    HAS_REPLY,
+    INSERT_DATE
+)
+
+SELECT
+    JSON_OBJECT:"lead_id"::VARCHAR,
+    TRY_TO_TIMESTAMP_NTZ(JSON_OBJECT:"activity_at"::VARCHAR),
+    JSON_OBJECT:"attachments",
+    JSON_OBJECT:"body_text"::VARCHAR,
+    TRY_TO_TIMESTAMP_NTZ(JSON_OBJECT:"date_created"::VARCHAR),
+    TRY_TO_TIMESTAMP_NTZ(JSON_OBJECT:"date_updated"::VARCHAR),
+    JSON_OBJECT:"direction"::VARCHAR,
+    JSON_OBJECT:"envelope",
+    JSON_OBJECT:"sender",
+    JSON_OBJECT:"id"::VARCHAR,
+    JSON_OBJECT:"opens",
+    JSON_OBJECT:"sender"::VARCHAR,
+    JSON_OBJECT:"status"::VARCHAR,
+    JSON_OBJECT:"subject"::VARCHAR,
+    JSON_OBJECT,
+    JSON_OBJECT:"user_id"::VARCHAR,
+    JSON_OBJECT:"user_name"::VARCHAR,
+    JSON_OBJECT:"template_id"::VARCHAR,
+    JSON_OBJECT:"template_name"::VARCHAR,
+    TRY_TO_TIMESTAMP_NTZ(JSON_OBJECT:"date_sent"::VARCHAR),
+    TRY_TO_BOOLEAN(JSON_OBJECT:"has_reply"::VARCHAR),
+    INSERT_DATE
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+WHERE JSON_OBJECT:"_type"::VARCHAR = 'Email';
+
+-- STEP 11.19.10
+-- Validate historical email activities
+
+SELECT
+    904540 AS EXPECTED_RECORDS,
+
+    COUNT(*) AS TOTAL_EMAIL_RECORDS,
+
+    COUNT(*) - 904540 AS DIFFERENCE,
+
+    COUNT(ACTIVITY_ID) AS VALID_ACTIVITY_IDS,
+
+    COUNT(DISTINCT ACTIVITY_ID)
+        AS UNIQUE_EMAIL_ACTIVITIES,
+
+    COUNT(LEAD_ID) AS VALID_LEAD_IDS,
+
+    COUNT(DISTINCT LEAD_ID) AS UNIQUE_LEADS,
+
+    COUNT(ACTIVITY_AT) AS VALID_ACTIVITY_DATES,
+
+    COUNT(SUBJECT) AS VALID_SUBJECTS,
+
+    COUNT(BODY_TEXT) AS VALID_EMAIL_BODIES,
+
+    COUNT(DIRECTION) AS VALID_DIRECTIONS,
+
+    COUNT(STATUS) AS VALID_STATUSES,
+
+    COUNT(USER_ID) AS VALID_USER_IDS,
+
+    COUNT(DATE_SENT) AS VALID_SENT_DATES,
+
+    COUNT(HAS_REPLY) AS VALID_REPLY_FLAGS,
+
+    COUNT(INSERT_DATE) AS VALID_INSERT_DATES
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_EMAIL;
+
+
+-- STEP 11.19.11
+-- Populate historical custom activity details
+
+INSERT OVERWRITE INTO
+    SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS
+(
+    MD5_HASH,
+    INSERT_DATE,
+    UPDATE_DATE,
+    LEAD_ID,
+    ACTIVITY_ID,
+    ACTIVITY_AT,
+    WRAPPED_ACTIVITIES
+)
+
+SELECT
+    MD5(TO_JSON(JSON_OBJECT)) AS MD5_HASH,
+
+    INSERT_DATE,
+
+    CURRENT_TIMESTAMP()::TIMESTAMP_NTZ AS UPDATE_DATE,
+
+    JSON_OBJECT:"lead_id"::VARCHAR AS LEAD_ID,
+
+    JSON_OBJECT:"id"::VARCHAR AS ACTIVITY_ID,
+
+    TRY_TO_TIMESTAMP_NTZ(
+        JSON_OBJECT:"activity_at"::VARCHAR
+    ) AS ACTIVITY_AT,
+
+    JSON_OBJECT AS WRAPPED_ACTIVITIES
+
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+WHERE JSON_OBJECT:"_type"::VARCHAR = 'CustomActivity';
+
+-- STEP 11.19.12
+-- Validate historical custom activity details
+
+SELECT
+    253816 AS EXPECTED_RECORDS,
+
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(*) - 253816 AS DIFFERENCE,
+
+    COUNT(ACTIVITY_ID) AS VALID_ACTIVITY_IDS,
+
+    COUNT(DISTINCT ACTIVITY_ID)
+        AS UNIQUE_ACTIVITY_IDS,
+
+    COUNT(LEAD_ID) AS VALID_LEAD_IDS,
+
+    COUNT(DISTINCT LEAD_ID) AS UNIQUE_LEADS,
+
+    COUNT(ACTIVITY_AT) AS VALID_ACTIVITY_DATES,
+
+    COUNT(MD5_HASH) AS VALID_MD5_HASHES,
+
+    COUNT_IF(IS_OBJECT(WRAPPED_ACTIVITIES))
+        AS VALID_WRAPPED_ACTIVITIES,
+
+    COUNT(
+        WRAPPED_ACTIVITIES:"custom_activity_type_id"::VARCHAR
+    ) AS VALID_CUSTOM_ACTIVITY_IDS,
+
+    COUNT(DISTINCT
+        WRAPPED_ACTIVITIES:"custom_activity_type_id"::VARCHAR
+    ) AS UNIQUE_CUSTOM_ACTIVITY_TYPES,
+
+    COUNT(INSERT_DATE) AS VALID_INSERT_DATES,
+
+    COUNT(UPDATE_DATE) AS VALID_UPDATE_DATES
+
+FROM SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS;
+
+-- STEP 11.19.13
+-- Inspect historical CRM user JSON structure
+
+SELECT
+    TYPEOF(JSON_OBJECT) AS JSON_TYPE,
+
+    TYPEOF(JSON_OBJECT:"data")
+        AS DATA_TYPE,
+
+    TYPEOF(JSON_OBJECT:"JSON_OBJECT")
+        AS NESTED_JSON_TYPE,
+
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+
+GROUP BY 1, 2, 3
+
+ORDER BY TOTAL_RECORDS DESC;
+
+-- STEP 11.19.14
+-- Test historical CRM user JSON parsing
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+PARSED_CRM AS (
+    SELECT
+        RAW_JSON,
+        TRY_PARSE_JSON(RAW_JSON) AS PARSED_JSON
+    FROM CRM_JSON
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(RAW_JSON) AS NON_NULL_PAYLOADS,
+
+    COUNT(PARSED_JSON) AS SUCCESSFULLY_PARSED,
+
+    COUNT(*) - COUNT(PARSED_JSON)
+        AS FAILED_PARSING,
+
+    COUNT_IF(TYPEOF(PARSED_JSON) = 'OBJECT')
+        AS PARSED_OBJECTS,
+
+    COUNT_IF(TYPEOF(PARSED_JSON) = 'ARRAY')
+        AS PARSED_ARRAYS
+
+FROM PARSED_CRM;
+
+-- STEP 11.19.15
+-- Identify historical CRM JSON parsing errors
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+)
+
+SELECT
+    INSERT_DATE,
+
+    LENGTH(RAW_JSON) AS PAYLOAD_LENGTH,
+
+    CHECK_JSON(RAW_JSON) AS PARSING_ERROR,
+
+    LEFT(RAW_JSON, 300) AS JSON_BEGINNING,
+
+    RIGHT(RAW_JSON, 150) AS JSON_ENDING
+
+FROM CRM_JSON
+
+WHERE TRY_PARSE_JSON(RAW_JSON) IS NULL
+
+LIMIT 5;
+
+-- STEP 11.19.16
+-- Inspect characters surrounding CRM JSON errors
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+        CHECK_JSON(RAW_JSON) AS PARSING_ERROR
+    FROM CRM_JSON
+    WHERE TRY_PARSE_JSON(RAW_JSON) IS NULL
+),
+
+ERROR_POSITION AS (
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+        PARSING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                PARSING_ERROR,
+                '[0-9]+$'
+            )
+        ) AS ERROR_POS
+
+    FROM ERROR_DETAILS
+)
+
+SELECT
+    INSERT_DATE,
+    PARSING_ERROR,
+    ERROR_POS,
+
+    SUBSTR(
+        RAW_JSON,
+        GREATEST(ERROR_POS - 100, 1),
+        200
+    ) AS ERROR_CONTEXT
+
+FROM ERROR_POSITION
+
+WHERE ERROR_POS IS NOT NULL
+
+LIMIT 5;
+
+-- STEP 11.19.17
+-- Isolate the exact CRM JSON parsing error
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        RAW_JSON,
+        CHECK_JSON(RAW_JSON) AS PARSING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                CHECK_JSON(RAW_JSON),
+                '[0-9]+$'
+            )
+        ) AS ERROR_POS
+
+    FROM CRM_JSON
+
+    WHERE TRY_PARSE_JSON(RAW_JSON) IS NULL
+)
+
+SELECT
+    PARSING_ERROR,
+    ERROR_POS,
+
+    SUBSTR(
+        RAW_JSON,
+        GREATEST(ERROR_POS - 30, 1),
+        30
+    ) AS BEFORE_ERROR,
+
+    SUBSTR(
+        RAW_JSON,
+        ERROR_POS,
+        1
+    ) AS ERROR_CHARACTER,
+
+    SUBSTR(
+        RAW_JSON,
+        ERROR_POS + 1,
+        30
+    ) AS AFTER_ERROR
+
+FROM ERROR_DETAILS
+
+WHERE ERROR_POS IS NOT NULL
+
+LIMIT 5;
+
+-- STEP 11.19.18
+-- Test targeted repair of CRM JSON apostrophe issue
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+REPAIRED_CRM AS (
+    SELECT
+        RAW_JSON,
+
+        REPLACE(
+            RAW_JSON,
+            $$'O'Neal'$$,
+            $$"O'Neal"$$
+        ) AS REPAIRED_JSON
+
+    FROM CRM_JSON
+),
+
+PARSED_CRM AS (
+    SELECT
+        TRY_PARSE_JSON(RAW_JSON) AS ORIGINAL_PARSED,
+
+        TRY_PARSE_JSON(REPAIRED_JSON) AS REPAIRED_PARSED
+
+    FROM REPAIRED_CRM
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(ORIGINAL_PARSED)
+        AS ORIGINAL_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED)
+        AS REPAIRED_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED) - COUNT(ORIGINAL_PARSED)
+        AS ADDITIONAL_RECORDS_RECOVERED,
+
+    COUNT(*) - COUNT(REPAIRED_PARSED)
+        AS REMAINING_FAILURES
+
+FROM PARSED_CRM;
+
+-- STEP 11.19.19
+-- Identify remaining CRM JSON parsing errors
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+REPAIRED_CRM AS (
+    SELECT
+        RAW_JSON,
+
+        REPLACE(
+            RAW_JSON,
+            $$'O'Neal'$$,
+            $$"O'Neal"$$
+        ) AS REPAIRED_JSON
+
+    FROM CRM_JSON
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+
+        CHECK_JSON(RAW_JSON)
+            AS ORIGINAL_ERROR,
+
+        CHECK_JSON(REPAIRED_JSON)
+            AS REMAINING_ERROR
+
+    FROM REPAIRED_CRM
+
+    WHERE TRY_PARSE_JSON(REPAIRED_JSON) IS NULL
+)
+
+SELECT
+    ORIGINAL_ERROR,
+
+    REMAINING_ERROR,
+
+    RAW_JSON <> REPAIRED_JSON
+        AS REPLACEMENT_APPLIED,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        GREATEST(
+            TRY_TO_NUMBER(
+                REGEXP_SUBSTR(
+                    REMAINING_ERROR,
+                    '[0-9]+$'
+                )
+            ) - 40,
+            1
+        ),
+        100
+    ) AS REMAINING_ERROR_CONTEXT
+
+FROM ERROR_DETAILS
+
+LIMIT 10;
+
+-- STEP 11.19.20
+-- Test generalized apostrophe repair
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+REPAIRED_CRM AS (
+    SELECT
+        RAW_JSON,
+
+        REGEXP_REPLACE(
+            RAW_JSON,
+            $$([[:alpha:]])'([[:alpha:]])$$,
+            $$\1\\'\2$$
+        ) AS REPAIRED_JSON
+
+    FROM CRM_JSON
+),
+
+PARSED_CRM AS (
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+
+        TRY_PARSE_JSON(RAW_JSON)
+            AS ORIGINAL_PARSED,
+
+        TRY_PARSE_JSON(REPAIRED_JSON)
+            AS REPAIRED_PARSED
+
+    FROM REPAIRED_CRM
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT_IF(RAW_JSON <> REPAIRED_JSON)
+        AS MODIFIED_PAYLOADS,
+
+    COUNT(ORIGINAL_PARSED)
+        AS ORIGINAL_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED)
+        AS REPAIRED_SUCCESSFUL,
+
+    COUNT(*) - COUNT(REPAIRED_PARSED)
+        AS REMAINING_FAILURES
+
+FROM PARSED_CRM;
+
+-- STEP 11.19.21
+-- Validate repaired historical CRM user records
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+PARSED_CRM AS (
+    SELECT
+        COALESCE(
+            TRY_PARSE_JSON(RAW_JSON),
+
+            TRY_PARSE_JSON(
+                REGEXP_REPLACE(
+                    RAW_JSON,
+                    $$([[:alpha:]])'([[:alpha:]])$$,
+                    $$\1\\'\2$$
+                )
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM CRM_JSON
+),
+
+FLATTENED_USERS AS (
+    SELECT
+        F.VALUE AS USER_JSON,
+        P.INSERT_DATE
+
+    FROM PARSED_CRM P,
+    LATERAL FLATTEN(
+        INPUT => P.PARSED_JSON:"data"
+    ) F
+)
+
+SELECT
+    COUNT(*) AS TOTAL_USER_RECORDS,
+
+    COUNT(USER_JSON:"id"::VARCHAR)
+        AS VALID_USER_IDS,
+
+    COUNT(DISTINCT USER_JSON:"id"::VARCHAR)
+        AS UNIQUE_USERS,
+
+    COUNT(USER_JSON:"email"::VARCHAR)
+        AS VALID_EMAILS,
+
+    COUNT(USER_JSON:"first_name"::VARCHAR)
+        AS VALID_FIRST_NAMES,
+
+    COUNT(USER_JSON:"last_name"::VARCHAR)
+        AS VALID_LAST_NAMES,
+
+    COUNT(
+        TRY_TO_TIMESTAMP_NTZ(
+            USER_JSON:"date_created"::VARCHAR
+        )
+    ) AS VALID_CREATED_DATES,
+
+    COUNT(
+        TRY_TO_TIMESTAMP_NTZ(
+            USER_JSON:"date_updated"::VARCHAR
+        )
+    ) AS VALID_UPDATED_DATES,
+
+    COUNT(INSERT_DATE)
+        AS VALID_INSERT_DATES,
+
+    COUNT_IF(
+        CONTAINS(
+            USER_JSON:"last_name"::VARCHAR,
+            $$'$$
+        )
+    ) AS SURNAMES_WITH_APOSTROPHES
+
+FROM FLATTENED_USERS;
+
+-- STEP 11.19.22
+-- Populate historical processed CRM users
+
+INSERT OVERWRITE INTO
+    SALES_ANALYTICS.SILVER.CLOSE_CRM_USERS_PROCESSED
+(
+    USER_ID,
+    EMAIL,
+    FIRST_NAME,
+    LAST_NAME,
+    DATE_CREATED,
+    DATE_UPDATED,
+    MD5_HASH,
+    INSERT_DATE,
+    UPDATE_DATE
+)
+
+WITH CRM_JSON AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CLOSE_CRM_USERS_RAW
+),
+
+PARSED_CRM AS (
+    SELECT
+        COALESCE(
+            TRY_PARSE_JSON(RAW_JSON),
+
+            TRY_PARSE_JSON(
+                REGEXP_REPLACE(
+                    RAW_JSON,
+                    $$([[:alpha:]])'([[:alpha:]])$$,
+                    $$\1\\'\2$$
+                )
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM CRM_JSON
+),
+
+FLATTENED_USERS AS (
+    SELECT
+        F.VALUE AS USER_JSON,
+        P.INSERT_DATE
+
+    FROM PARSED_CRM P,
+    LATERAL FLATTEN(
+        INPUT => P.PARSED_JSON:"data"
+    ) F
+)
+
+SELECT
+    USER_JSON:"id"::VARCHAR AS USER_ID,
+
+    USER_JSON:"email"::VARCHAR AS EMAIL,
+
+    USER_JSON:"first_name"::VARCHAR AS FIRST_NAME,
+
+    USER_JSON:"last_name"::VARCHAR AS LAST_NAME,
+
+    TRY_TO_TIMESTAMP_NTZ(
+        USER_JSON:"date_created"::VARCHAR
+    ) AS DATE_CREATED,
+
+    TRY_TO_TIMESTAMP_NTZ(
+        USER_JSON:"date_updated"::VARCHAR
+    ) AS DATE_UPDATED,
+
+    MD5(TO_JSON(USER_JSON)) AS MD5_HASH,
+
+    INSERT_DATE,
+
+    CURRENT_TIMESTAMP()::TIMESTAMP_NTZ AS UPDATE_DATE
+
+FROM FLATTENED_USERS;
+
+-- STEP 11.19.23
+-- Validate historical processed CRM users
+
+SELECT
+    5393289 AS EXPECTED_RECORDS,
+
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(*) - 5393289 AS DIFFERENCE,
+
+    COUNT(USER_ID) AS VALID_USER_IDS,
+
+    COUNT(DISTINCT USER_ID) AS UNIQUE_USERS,
+
+    COUNT(EMAIL) AS VALID_EMAILS,
+
+    COUNT(FIRST_NAME) AS VALID_FIRST_NAMES,
+
+    COUNT(LAST_NAME) AS VALID_LAST_NAMES,
+
+    COUNT(DATE_CREATED) AS VALID_CREATED_DATES,
+
+    COUNT(DATE_UPDATED) AS VALID_UPDATED_DATES,
+
+    COUNT(MD5_HASH) AS VALID_MD5_HASHES,
+
+    COUNT(INSERT_DATE) AS VALID_INSERT_DATES,
+
+    COUNT(UPDATE_DATE) AS VALID_UPDATE_DATES,
+
+    COUNT_IF(
+        CONTAINS(LAST_NAME, $$'$$)
+    ) AS SURNAMES_WITH_APOSTROPHES
+
+FROM SALES_ANALYTICS.SILVER.CLOSE_CRM_USERS_PROCESSED;
+
+-- STEP 11.19.24
+-- Inspect historical custom activity dictionary JSON structure
+
+SELECT
+    TYPEOF(JSON_OBJECT) AS JSON_TYPE,
+
+    TYPEOF(JSON_OBJECT:"data")
+        AS DATA_TYPE,
+
+    TYPEOF(JSON_OBJECT:"JSON_OBJECT")
+        AS NESTED_JSON_TYPE,
+
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+GROUP BY 1, 2, 3
+
+ORDER BY TOTAL_RECORDS DESC;
+
+-- STEP 11.19.25
+-- Test historical custom activity dictionary JSON parsing
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+PARSED_CUSTOM AS (
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+        TRY_PARSE_JSON(RAW_JSON) AS PARSED_JSON
+
+    FROM RAW_CUSTOM
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(RAW_JSON) AS NON_NULL_PAYLOADS,
+
+    COUNT(PARSED_JSON) AS SUCCESSFULLY_PARSED,
+
+    COUNT(*) - COUNT(PARSED_JSON)
+        AS FAILED_PARSING,
+
+    COUNT_IF(TYPEOF(PARSED_JSON) = 'OBJECT')
+        AS PARSED_OBJECTS,
+
+    COUNT_IF(TYPEOF(PARSED_JSON) = 'ARRAY')
+        AS PARSED_ARRAYS,
+
+    COUNT_IF(TYPEOF(PARSED_JSON:"data") = 'ARRAY')
+        AS VALID_DATA_ARRAYS
+
+FROM PARSED_CUSTOM;
+
+-- STEP 11.19.26
+-- Identify custom activity dictionary JSON parsing errors
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+        CHECK_JSON(RAW_JSON) AS PARSING_ERROR
+
+    FROM RAW_CUSTOM
+
+    WHERE TRY_PARSE_JSON(RAW_JSON) IS NULL
+),
+
+ERROR_POSITION AS (
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+        PARSING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                PARSING_ERROR,
+                'pos ([0-9]+)',
+                1, 1, 'e', 1
+            )
+        ) AS ERROR_POS
+
+    FROM ERROR_DETAILS
+)
+
+SELECT
+    INSERT_DATE,
+
+    LENGTH(RAW_JSON) AS PAYLOAD_LENGTH,
+
+    PARSING_ERROR,
+
+    ERROR_POS,
+
+    LEFT(RAW_JSON, 200) AS JSON_BEGINNING,
+
+    SUBSTR(
+        RAW_JSON,
+        GREATEST(ERROR_POS - 60, 1),
+        120
+    ) AS ERROR_CONTEXT,
+
+    RIGHT(RAW_JSON, 150) AS JSON_ENDING
+
+FROM ERROR_POSITION
+
+LIMIT 10;
+
+-- STEP 11.19.27
+-- Isolate custom activity dictionary quotation errors
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        RAW_JSON,
+
+        CHECK_JSON(RAW_JSON) AS PARSING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                CHECK_JSON(RAW_JSON),
+                'pos ([0-9]+)',
+                1, 1, 'e', 1
+            )
+        ) AS ERROR_POS
+
+    FROM RAW_CUSTOM
+
+    WHERE TRY_PARSE_JSON(RAW_JSON) IS NULL
+)
+
+SELECT DISTINCT
+    PARSING_ERROR,
+
+    ERROR_POS,
+
+    SUBSTR(
+        RAW_JSON,
+        GREATEST(ERROR_POS - 30, 1),
+        30
+    ) AS BEFORE_ERROR,
+
+    SUBSTR(
+        RAW_JSON,
+        ERROR_POS,
+        1
+    ) AS ERROR_CHARACTER,
+
+    SUBSTR(
+        RAW_JSON,
+        ERROR_POS + 1,
+        40
+    ) AS AFTER_ERROR
+
+FROM ERROR_DETAILS
+
+WHERE ERROR_POS IS NOT NULL
+
+LIMIT 10;
+
+-- STEP 11.19.28
+-- Test targeted custom activity dictionary JSON repair
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+REPAIRED_CUSTOM AS (
+    SELECT
+        RAW_JSON,
+
+        REPLACE(
+            REPLACE(
+                REPLACE(
+                    RAW_JSON,
+                    $$'Reschedule,'$$,
+                    $$\'Reschedule,\'$$
+                ),
+                $$'No Show'$$,
+                $$\'No Show\'$$
+            ),
+            $$'Cancellation'$$,
+            $$\'Cancellation\'$$
+        ) AS REPAIRED_JSON
+
+    FROM RAW_CUSTOM
+),
+
+PARSED_CUSTOM AS (
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+
+        TRY_PARSE_JSON(RAW_JSON)
+            AS ORIGINAL_PARSED,
+
+        TRY_PARSE_JSON(REPAIRED_JSON)
+            AS REPAIRED_PARSED
+
+    FROM REPAIRED_CUSTOM
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT_IF(RAW_JSON <> REPAIRED_JSON)
+        AS MODIFIED_PAYLOADS,
+
+    COUNT(ORIGINAL_PARSED)
+        AS ORIGINAL_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED)
+        AS REPAIRED_SUCCESSFUL,
+
+    COUNT(*) - COUNT(REPAIRED_PARSED)
+        AS REMAINING_FAILURES,
+
+    COUNT_IF(TYPEOF(REPAIRED_PARSED:"data") = 'ARRAY')
+        AS VALID_DATA_ARRAYS
+
+FROM PARSED_CUSTOM;
+
+-- STEP 11.19.29
+-- Identify remaining custom dictionary parsing errors
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+REPAIRED_CUSTOM AS (
+    SELECT
+        RAW_JSON,
+
+        REPLACE(
+            REPLACE(
+                REPLACE(
+                    RAW_JSON,
+                    $$'Reschedule,'$$,
+                    $$\'Reschedule,\'$$
+                ),
+                $$'No Show'$$,
+                $$\'No Show\'$$
+            ),
+            $$'Cancellation'$$,
+            $$\'Cancellation\'$$
+        ) AS REPAIRED_JSON
+
+    FROM RAW_CUSTOM
+),
+
+ERROR_DETAILS AS (
+    SELECT
+        CHECK_JSON(RAW_JSON) AS ORIGINAL_ERROR,
+
+        CHECK_JSON(REPAIRED_JSON) AS REMAINING_ERROR,
+
+        REPAIRED_JSON,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                CHECK_JSON(REPAIRED_JSON),
+                'pos ([0-9]+)',
+                1, 1, 'e', 1
+            )
+        ) AS ERROR_POS
+
+    FROM REPAIRED_CUSTOM
+
+    WHERE TRY_PARSE_JSON(REPAIRED_JSON) IS NULL
+)
+
+SELECT DISTINCT
+    ORIGINAL_ERROR,
+
+    REMAINING_ERROR,
+
+    ERROR_POS,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        GREATEST(ERROR_POS - 30, 1),
+        30
+    ) AS BEFORE_ERROR,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS,
+        1
+    ) AS ERROR_CHARACTER,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS + 1,
+        40
+    ) AS AFTER_ERROR
+
+FROM ERROR_DETAILS
+
+LIMIT 10;
+
+-- STEP 11.19.30
+-- Test structure-aware description repair
+
+WITH RAW_CUSTOM AS (
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+),
+
+REPAIRED_CUSTOM AS (
+    SELECT
+        RAW_JSON,
+
+        REGEXP_REPLACE(
+            RAW_JSON,
+            $$('description': ')(.*?)(', '[a-zA-Z_][a-zA-Z_0-9]*':)$$,
+            $$\1\2\3$$,
+            1, 0, 's'
+        ) AS DESCRIPTION_TEST,
+
+        REGEXP_COUNT(
+            RAW_JSON,
+            $$'description': '$$
+        ) AS DESCRIPTION_FIELDS,
+
+        REGEXP_COUNT(
+            RAW_JSON,
+            $$('description': ')(.*?)(', '[a-zA-Z_][a-zA-Z_0-9]*':)$$,
+            1, 's'
+        ) AS MATCHED_DESCRIPTIONS
+
+    FROM RAW_CUSTOM
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    MIN(DESCRIPTION_FIELDS)
+        AS MIN_DESCRIPTION_FIELDS,
+
+    MAX(DESCRIPTION_FIELDS)
+        AS MAX_DESCRIPTION_FIELDS,
+
+    MIN(MATCHED_DESCRIPTIONS)
+        AS MIN_MATCHED_DESCRIPTIONS,
+
+    MAX(MATCHED_DESCRIPTIONS)
+        AS MAX_MATCHED_DESCRIPTIONS,
+
+    COUNT_IF(
+        DESCRIPTION_FIELDS = MATCHED_DESCRIPTIONS
+    ) AS MATCHING_PAYLOADS
+
+FROM REPAIRED_CUSTOM;
+
+-- STEP 11.19.31
+-- Create a dedicated custom dictionary repair function
+
+CREATE OR REPLACE FUNCTION
+    SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+        RAW_JSON VARCHAR
+    )
+RETURNS VARCHAR
+LANGUAGE JAVASCRIPT
+AS
+$$
+    if (RAW_JSON === null || RAW_JSON === undefined) {
+        return null;
+    }
+
+    return RAW_JSON.replace(
+        /('description'\s*:\s*')([\s\S]*?)('\s*,\s*'[a-zA-Z_][a-zA-Z_0-9]*'\s*:)/g,
+
+        function(match, opening, description, closing) {
+
+            var repaired = description.replace(
+                /\\.|'/g,
+
+                function(character) {
+                    return character === "'"
+                        ? "\\'"
+                        : character;
+                }
+            );
+
+            return opening + repaired + closing;
+        }
+    );
+$$;
+
+
+-- STEP 11.19.32
+-- Validate historical custom dictionary repair
+
+WITH RAW_CUSTOM AS (
+
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+REPAIRED_CUSTOM AS (
+
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+
+        SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+            RAW_JSON
+        ) AS REPAIRED_JSON
+
+    FROM RAW_CUSTOM
+
+),
+
+PARSED_CUSTOM AS (
+
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+        INSERT_DATE,
+
+        TRY_PARSE_JSON(RAW_JSON)
+            AS ORIGINAL_PARSED,
+
+        TRY_PARSE_JSON(REPAIRED_JSON)
+            AS REPAIRED_PARSED
+
+    FROM REPAIRED_CUSTOM
+
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT_IF(RAW_JSON <> REPAIRED_JSON)
+        AS MODIFIED_PAYLOADS,
+
+    COUNT(ORIGINAL_PARSED)
+        AS ORIGINAL_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED)
+        AS REPAIRED_SUCCESSFUL,
+
+    COUNT(*) - COUNT(REPAIRED_PARSED)
+        AS REMAINING_FAILURES,
+
+    COUNT_IF(TYPEOF(REPAIRED_PARSED:"data") = 'ARRAY')
+        AS VALID_DATA_ARRAYS
+
+FROM PARSED_CUSTOM;
+
+-- STEP 11.19.33
+-- Identify remaining custom dictionary parsing errors
+
+WITH RAW_CUSTOM AS (
+
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+REPAIRED_CUSTOM AS (
+
+    SELECT
+        RAW_JSON,
+
+        SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+            RAW_JSON
+        ) AS REPAIRED_JSON
+
+    FROM RAW_CUSTOM
+
+),
+
+ERROR_DETAILS AS (
+
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+
+        CHECK_JSON(RAW_JSON) AS ORIGINAL_ERROR,
+
+        CHECK_JSON(REPAIRED_JSON) AS REMAINING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                CHECK_JSON(REPAIRED_JSON),
+                '[0-9]+$'
+            )
+        ) AS ERROR_POS
+
+    FROM REPAIRED_CUSTOM
+
+    WHERE TRY_PARSE_JSON(REPAIRED_JSON) IS NULL
+
+)
+
+SELECT DISTINCT
+
+    ORIGINAL_ERROR,
+
+    REMAINING_ERROR,
+
+    ERROR_POS,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        GREATEST(ERROR_POS - 60, 1),
+        60
+    ) AS BEFORE_ERROR,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS,
+        1
+    ) AS ERROR_CHARACTER,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS + 1,
+        60
+    ) AS AFTER_ERROR
+
+FROM ERROR_DETAILS
+
+LIMIT 10;
+
+-- STEP 11.19.34
+-- Identify the complete remaining malformed field
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+            JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+        ) AS REPAIRED_JSON
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+ERROR_DETAILS AS (
+
+    SELECT
+        REPAIRED_JSON,
+
+        CHECK_JSON(REPAIRED_JSON) AS PARSING_ERROR,
+
+        TRY_TO_NUMBER(
+            REGEXP_SUBSTR(
+                CHECK_JSON(REPAIRED_JSON),
+                '[0-9]+$'
+            )
+        ) AS ERROR_POS
+
+    FROM REPAIRED_CUSTOM
+
+    WHERE TRY_PARSE_JSON(REPAIRED_JSON) IS NULL
+
+)
+
+SELECT DISTINCT
+
+    PARSING_ERROR,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        GREATEST(ERROR_POS - 35, 1),
+        35
+    ) AS BEFORE_ERROR,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS,
+        25
+    ) AS MALFORMED_VALUE,
+
+    SUBSTR(
+        REPAIRED_JSON,
+        ERROR_POS + 25,
+        35
+    ) AS AFTER_ERROR
+
+FROM ERROR_DETAILS
+
+LIMIT 5;
+
+-- STEP 11.19.35
+-- Improve custom dictionary JSON repair function
+
+CREATE OR REPLACE FUNCTION
+SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+    RAW_JSON VARCHAR
+)
+RETURNS VARCHAR
+LANGUAGE JAVASCRIPT
+AS
+$$
+
+    if (RAW_JSON === null || RAW_JSON === undefined) {
+        return null;
+    }
+
+    return RAW_JSON.replace(
+
+        /('(description|name)'\s*:\s*')([\s\S]*?)('\s*,\s*'[a-zA-Z_][a-zA-Z_0-9]*'\s*:)/g,
+
+        function(match, opening, field, value, closing) {
+
+            var repaired = value.replace(
+
+                /\\.|'/g,
+
+                function(character) {
+
+                    return character === "'"
+                        ? "\\'"
+                        : character;
+
+                }
+
+            );
+
+            return opening + repaired + closing;
+
+        }
+
+    );
+
+$$;
+
+-- STEP 11.19.36
+-- Validate improved custom dictionary repair function
+
+WITH RAW_CUSTOM AS (
+
+    SELECT
+        JSON_OBJECT:"JSON_OBJECT"::VARCHAR AS RAW_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+REPAIRED_CUSTOM AS (
+
+    SELECT
+        RAW_JSON,
+        INSERT_DATE,
+
+        SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+            RAW_JSON
+        ) AS REPAIRED_JSON
+
+    FROM RAW_CUSTOM
+
+),
+
+PARSED_CUSTOM AS (
+
+    SELECT
+        RAW_JSON,
+        REPAIRED_JSON,
+        INSERT_DATE,
+
+        TRY_PARSE_JSON(RAW_JSON)
+            AS ORIGINAL_PARSED,
+
+        TRY_PARSE_JSON(REPAIRED_JSON)
+            AS REPAIRED_PARSED
+
+    FROM REPAIRED_CUSTOM
+
+)
+
+SELECT
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT_IF(RAW_JSON <> REPAIRED_JSON)
+        AS MODIFIED_PAYLOADS,
+
+    COUNT(ORIGINAL_PARSED)
+        AS ORIGINAL_SUCCESSFUL,
+
+    COUNT(REPAIRED_PARSED)
+        AS REPAIRED_SUCCESSFUL,
+
+    COUNT(*) - COUNT(REPAIRED_PARSED)
+        AS REMAINING_FAILURES,
+
+    COUNT_IF(TYPEOF(REPAIRED_PARSED:"data") = 'ARRAY')
+        AS VALID_DATA_ARRAYS
+
+FROM PARSED_CUSTOM;
+
+-- STEP 11.19.37
+-- Extract and inspect repaired custom activity dictionary
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        TRY_PARSE_JSON(
+            SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+                JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+FLATTENED_CUSTOM AS (
+
+    SELECT
+        F.VALUE AS CUSTOM_JSON,
+        R.INSERT_DATE
+
+    FROM REPAIRED_CUSTOM R,
+    LATERAL FLATTEN(
+        INPUT => R.PARSED_JSON:"data"
+    ) F
+
+)
+
+SELECT
+    CUSTOM_JSON:"id"::VARCHAR
+        AS CUSTOM_ACTIVITY_ID,
+
+    CUSTOM_JSON:"name"::VARCHAR
+        AS CUSTOM_ACTIVITY_NAME,
+
+    OBJECT_KEYS(CUSTOM_JSON)
+        AS AVAILABLE_FIELDS,
+
+    CUSTOM_JSON:"fields"
+        AS CUSTOM_FIELDS,
+
+    CUSTOM_JSON:"outcomes"
+        AS CUSTOM_OUTCOMES,
+
+    INSERT_DATE
+
+FROM FLATTENED_CUSTOM
+
+ORDER BY INSERT_DATE DESC, CUSTOM_ACTIVITY_NAME
+
+LIMIT 20;
+
+-- STEP 11.19.38
+-- Extract nested custom activity field definitions
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        TRY_PARSE_JSON(
+            SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+                JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+FLATTENED_CUSTOM AS (
+
+    SELECT
+        F.VALUE AS CUSTOM_JSON,
+        R.INSERT_DATE
+
+    FROM REPAIRED_CUSTOM R,
+    LATERAL FLATTEN(
+        INPUT => R.PARSED_JSON:"data"
+    ) F
+
+),
+
+FLATTENED_FIELDS AS (
+
+    SELECT
+        C.CUSTOM_JSON:"id"::VARCHAR
+            AS CUSTOM_ACTIVITY_ID,
+
+        C.CUSTOM_JSON:"name"::VARCHAR
+            AS CUSTOM_ACTIVITY_NAME,
+
+        F.VALUE AS FIELD_JSON,
+
+        C.INSERT_DATE
+
+    FROM FLATTENED_CUSTOM C,
+    LATERAL FLATTEN(
+        INPUT => C.CUSTOM_JSON:"fields"
+    ) F
+
+)
+
+SELECT DISTINCT
+    CUSTOM_ACTIVITY_ID,
+
+    CUSTOM_ACTIVITY_NAME,
+
+    FIELD_JSON:"id"::VARCHAR
+        AS FIELD_ID,
+
+    FIELD_JSON:"name"::VARCHAR
+        AS FIELD_NAME,
+
+    FIELD_JSON:"type"::VARCHAR
+        AS FIELD_TYPE,
+
+    FIELD_JSON:"choices"
+        AS FIELD_CHOICES,
+
+    OBJECT_KEYS(FIELD_JSON)
+        AS AVAILABLE_FIELD_KEYS
+
+FROM FLATTENED_FIELDS
+
+ORDER BY CUSTOM_ACTIVITY_NAME, FIELD_NAME
+
+LIMIT 100;
+
+-- STEP 11.19.39
+-- Locate actual custom activity outcome values
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        TRY_PARSE_JSON(
+            SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+                JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+FLATTENED_CUSTOM AS (
+
+    SELECT
+        F.VALUE AS CUSTOM_JSON,
+        R.INSERT_DATE
+
+    FROM REPAIRED_CUSTOM R,
+    LATERAL FLATTEN(
+        INPUT => R.PARSED_JSON:"data"
+    ) F
+
+),
+
+FLATTENED_FIELDS AS (
+
+    SELECT
+        C.CUSTOM_JSON:"id"::VARCHAR
+            AS CUSTOM_ACTIVITY_ID,
+
+        C.CUSTOM_JSON:"name"::VARCHAR
+            AS CUSTOM_ACTIVITY_NAME,
+
+        F.VALUE AS FIELD_JSON,
+
+        C.INSERT_DATE
+
+    FROM FLATTENED_CUSTOM C,
+    LATERAL FLATTEN(
+        INPUT => C.CUSTOM_JSON:"fields"
+    ) F
+
+)
+
+SELECT DISTINCT
+
+    CUSTOM_ACTIVITY_NAME,
+
+    FIELD_JSON:"id"::VARCHAR
+        AS FIELD_ID,
+
+    FIELD_JSON:"name"::VARCHAR
+        AS FIELD_NAME,
+
+    K.KEY AS JSON_KEY,
+
+    TYPEOF(K.VALUE) AS VALUE_TYPE,
+
+    K.VALUE AS JSON_VALUE
+
+FROM FLATTENED_FIELDS,
+LATERAL FLATTEN(
+    INPUT => FIELD_JSON
+) K
+
+WHERE FIELD_JSON:"type"::VARCHAR = 'choices'
+
+AND FIELD_JSON:"name"::VARCHAR ILIKE '%outcome%'
+
+ORDER BY CUSTOM_ACTIVITY_NAME, FIELD_NAME, JSON_KEY;
+
+-- STEP 11.19.40
+-- Inspect root and parent custom activity JSON keys
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        TRY_PARSE_JSON(
+            SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+                JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+            )
+        ) AS PARSED_JSON,
+
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+LATEST_CUSTOM AS (
+
+    SELECT *
+    FROM REPAIRED_CUSTOM
+
+    QUALIFY ROW_NUMBER() OVER (
+        ORDER BY INSERT_DATE DESC
+    ) = 1
+
+),
+
+FLATTENED_CUSTOM AS (
+
+    SELECT
+        F.VALUE AS CUSTOM_JSON
+
+    FROM LATEST_CUSTOM R,
+    LATERAL FLATTEN(
+        INPUT => R.PARSED_JSON:"data"
+    ) F
+
+)
+
+SELECT
+    'ROOT' AS JSON_LEVEL,
+
+    'ROOT' AS ACTIVITY_NAME,
+
+    K.KEY AS JSON_KEY,
+
+    TYPEOF(K.VALUE) AS VALUE_TYPE,
+
+    LEFT(TO_JSON(K.VALUE), 1500)
+        AS VALUE_PREVIEW
+
+FROM LATEST_CUSTOM,
+LATERAL FLATTEN(
+    INPUT => PARSED_JSON
+) K
+
+UNION ALL
+
+SELECT
+    'ACTIVITY' AS JSON_LEVEL,
+
+    CUSTOM_JSON:"name"::VARCHAR
+        AS ACTIVITY_NAME,
+
+    K.KEY AS JSON_KEY,
+
+    TYPEOF(K.VALUE) AS VALUE_TYPE,
+
+    LEFT(TO_JSON(K.VALUE), 1500)
+        AS VALUE_PREVIEW
+
+FROM FLATTENED_CUSTOM,
+LATERAL FLATTEN(
+    INPUT => CUSTOM_JSON
+) K
+
+WHERE CUSTOM_JSON:"name"::VARCHAR
+    ILIKE '%Prospecting Activity%'
+
+ORDER BY JSON_LEVEL, JSON_KEY;
+
+-- STEP 11.19.41
+-- Inspect actual historical custom activity values
+
+WITH SAMPLE_ACTIVITIES AS (
+
+    SELECT
+        JSON_OBJECT
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+    WHERE JSON_OBJECT:"custom_activity_id"::VARCHAR
+        IS NOT NULL
+
+    LIMIT 1000
+
+)
+
+SELECT DISTINCT
+
+    A.JSON_OBJECT:"custom_activity_id"::VARCHAR
+        AS CUSTOM_ACTIVITY_ID,
+
+    K.KEY AS JSON_KEY,
+
+    TYPEOF(K.VALUE) AS VALUE_TYPE,
+
+
+    
+
+    LEFT(TO_JSON(K.VALUE), 500)
+        AS VALUE_PREVIEW
+
+FROM SAMPLE_ACTIVITIES A,
+
+LATERAL FLATTEN(
+    INPUT => A.JSON_OBJECT
+) K
+
+WHERE K.KEY ILIKE '%custom%'
+
+   OR K.KEY ILIKE '%outcome%'
+
+   OR K.KEY ILIKE '%field%'
+
+ORDER BY CUSTOM_ACTIVITY_ID, JSON_KEY
+
+LIMIT 50;
+
+-- STEP 11.19.42
+-- Identify actual custom activity identifier fields
+
+SELECT
+
+    JSON_OBJECT:"_type"::VARCHAR
+        AS ACTIVITY_TYPE,
+
+    COUNT(*) AS TOTAL_RECORDS,
+
+    COUNT(JSON_OBJECT:"custom_activity_id"::VARCHAR)
+        AS CUSTOM_ACTIVITY_IDS,
+
+    COUNT(JSON_OBJECT:"custom_activity_type_id"::VARCHAR)
+        AS CUSTOM_ACTIVITY_TYPE_IDS,
+
+    COUNT(JSON_OBJECT:"activity_type_id"::VARCHAR)
+        AS ACTIVITY_TYPE_IDS,
+
+    COUNT(JSON_OBJECT:"custom_type_id"::VARCHAR)
+        AS CUSTOM_TYPE_IDS,
+
+    COUNT_IF(
+        TO_JSON(JSON_OBJECT) LIKE '%actitype_%'
+    ) AS RECORDS_WITH_ACTIVITY_TYPE_REFERENCE
+
+FROM SALES_ANALYTICS.SILVER
+    .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+GROUP BY 1
+
+ORDER BY TOTAL_RECORDS DESC;
+
+-- STEP 11.19.43
+-- Inspect actual historical custom activity fields
+
+WITH SAMPLE_CUSTOM AS (
+
+    SELECT
+        JSON_OBJECT
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+    WHERE JSON_OBJECT:"_type"::VARCHAR
+        = 'CustomActivity'
+
+    AND JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+        IS NOT NULL
+
+    LIMIT 1000
+
+)
+
+SELECT DISTINCT
+
+    A.JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+        AS CUSTOM_ACTIVITY_ID,
+
+    K.KEY AS JSON_KEY,
+
+    TYPEOF(K.VALUE) AS VALUE_TYPE,
+
+    LEFT(TO_JSON(K.VALUE), 300)
+        AS VALUE_PREVIEW
+
+FROM SAMPLE_CUSTOM A,
+
+LATERAL FLATTEN(
+    INPUT => A.JSON_OBJECT
+) K
+
+WHERE K.KEY ILIKE '%custom%'
+   OR K.KEY ILIKE '%outcome%'
+   OR K.KEY ILIKE '%field%'
+
+ORDER BY CUSTOM_ACTIVITY_ID, JSON_KEY
+
+LIMIT 100;
+
+-- STEP 11.19.44
+-- Extract actual prospecting call outcome values
+
+SELECT
+
+    JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+        AS CUSTOM_ACTIVITY_ID,
+
+    JSON_OBJECT:
+        "custom.cf_Q2fsrD8VpPaunZLtyiy7P3vG6qJTv0w1ESmIhdHU2ra"
+        AS OUTCOME_VALUE,
+
+    TYPEOF(
+        JSON_OBJECT:
+        "custom.cf_Q2fsrD8VpPaunZLtyiy7P3vG6qJTv0w1ESmIhdHU2ra"
+    ) AS VALUE_TYPE,
+
+    COUNT(*) AS TOTAL_RECORDS
+
+FROM SALES_ANALYTICS.SILVER
+    .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+WHERE JSON_OBJECT:"_type"::VARCHAR = 'CustomActivity'
+
+AND JSON_OBJECT:
+    "custom.cf_Q2fsrD8VpPaunZLtyiy7P3vG6qJTv0w1ESmIhdHU2ra"
+    IS NOT NULL
+
+GROUP BY 1, 2, 3
+
+ORDER BY TOTAL_RECORDS DESC;
+
+-- STEP 11.20: Build dynamic custom activity field dictionary
+
+CREATE OR REPLACE VIEW
+SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITY_FIELD_DICTIONARY AS
+
+WITH REPAIRED_CUSTOM AS (
+
+    SELECT
+        TRY_PARSE_JSON(
+            SALES_ANALYTICS.SILVER.REPAIR_CUSTOM_DICTIONARY(
+                JSON_OBJECT:"JSON_OBJECT"::VARCHAR
+            )
+        ) AS PARSED_JSON,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.BRONZE.CUSTOM_ACTIVITIES_RAW
+
+),
+
+FLATTENED_CUSTOM AS (
+
+    SELECT
+        F.VALUE AS CUSTOM_JSON,
+        R.INSERT_DATE
+
+    FROM REPAIRED_CUSTOM R,
+    LATERAL FLATTEN(
+        INPUT => R.PARSED_JSON:"data"
+    ) F
+
+),
+
+FIELD_DICTIONARY AS (
+
+    SELECT
+        C.CUSTOM_JSON:"id"::VARCHAR
+            AS CUSTOM_ACTIVITY_ID,
+
+        C.CUSTOM_JSON:"name"::VARCHAR
+            AS CUSTOM_ACTIVITY_NAME,
+
+        F.VALUE:"id"::VARCHAR
+            AS FIELD_ID,
+
+        F.VALUE:"name"::VARCHAR
+            AS FIELD_NAME,
+
+        F.VALUE:"type"::VARCHAR
+            AS FIELD_TYPE,
+
+        'custom.' || F.VALUE:"id"::VARCHAR
+            AS CUSTOM_FIELD_KEY,
+
+        C.INSERT_DATE
+
+    FROM FLATTENED_CUSTOM C,
+    LATERAL FLATTEN(
+        INPUT => C.CUSTOM_JSON:"fields"
+    ) F
+
+)
+
+SELECT *
+FROM FIELD_DICTIONARY
+
+WHERE CUSTOM_ACTIVITY_ID IS NOT NULL
+AND FIELD_ID IS NOT NULL
+
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY CUSTOM_ACTIVITY_ID, FIELD_ID
+    ORDER BY INSERT_DATE DESC
+) = 1;
+
+-- STEP 11.21: Dynamically map custom activity field values
+
+CREATE OR REPLACE VIEW
+SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITY_MAPPED_VALUES AS
+
+WITH CUSTOM_RECORDS AS (
+
+    SELECT
+        JSON_OBJECT:"id"::VARCHAR AS ACTIVITY_ID,
+
+        JSON_OBJECT:"lead_id"::VARCHAR AS LEAD_ID,
+
+        JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+            AS CUSTOM_ACTIVITY_ID,
+
+        TRY_TO_TIMESTAMP_NTZ(
+            JSON_OBJECT:"activity_at"::VARCHAR
+        ) AS ACTIVITY_AT,
+
+        JSON_OBJECT,
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+    WHERE JSON_OBJECT:"_type"::VARCHAR = 'CustomActivity'
+
+),
+
+FLATTENED_VALUES AS (
+
+    SELECT
+        A.ACTIVITY_ID,
+        A.LEAD_ID,
+        A.CUSTOM_ACTIVITY_ID,
+        A.ACTIVITY_AT,
+
+        F.KEY AS CUSTOM_FIELD_KEY,
+
+        F.VALUE AS FIELD_VALUE,
+
+        A.INSERT_DATE
+
+    FROM CUSTOM_RECORDS A,
+    LATERAL FLATTEN(
+        INPUT => A.JSON_OBJECT
+    ) F
+
+    WHERE STARTSWITH(F.KEY, 'custom.')
+
+)
+
+SELECT
+    A.ACTIVITY_ID,
+    A.LEAD_ID,
+    A.CUSTOM_ACTIVITY_ID,
+    D.CUSTOM_ACTIVITY_NAME,
+    A.ACTIVITY_AT,
+    D.FIELD_ID,
+    D.FIELD_NAME,
+    D.FIELD_TYPE,
+    A.CUSTOM_FIELD_KEY,
+    A.FIELD_VALUE,
+    A.INSERT_DATE
+
+FROM FLATTENED_VALUES A
+
+LEFT JOIN SALES_ANALYTICS.SILVER
+    .CUSTOM_ACTIVITY_FIELD_DICTIONARY D
+
+    ON A.CUSTOM_ACTIVITY_ID = D.CUSTOM_ACTIVITY_ID
+
+    AND A.CUSTOM_FIELD_KEY = D.CUSTOM_FIELD_KEY;
+
+
+    -- STEP 11.22: Populate Silver custom activity dictionary
+
+MERGE INTO SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITIES T
+
+USING (
+
+    WITH OUTCOME_VALUES AS (
+
+        SELECT
+            CUSTOM_ACTIVITY_ID,
+            CUSTOM_ACTIVITY_NAME,
+            FIELD_ID AS CUSTOM_ACTIVITY_OUTCOME_ID,
+            FIELD_VALUE::VARCHAR
+                AS CUSTOM_ACTIVITY_OUTCOME_NAME,
+            INSERT_DATE
+
+        FROM SALES_ANALYTICS.SILVER
+            .CUSTOM_ACTIVITY_MAPPED_VALUES
+
+        WHERE FIELD_NAME ILIKE '%outcome%'
+        AND FIELD_TYPE = 'choices'
+        AND TYPEOF(FIELD_VALUE) = 'VARCHAR'
+        AND CUSTOM_ACTIVITY_ID IS NOT NULL
+        AND FIELD_ID IS NOT NULL
+        AND FIELD_VALUE IS NOT NULL
+
+    )
+
+    SELECT
+        CUSTOM_ACTIVITY_ID,
+        CUSTOM_ACTIVITY_NAME,
+        CUSTOM_ACTIVITY_OUTCOME_ID,
+        CUSTOM_ACTIVITY_OUTCOME_NAME,
+
+        MD5(
+            TO_JSON(ARRAY_CONSTRUCT(
+                CUSTOM_ACTIVITY_ID,
+                CUSTOM_ACTIVITY_NAME,
+                CUSTOM_ACTIVITY_OUTCOME_ID,
+                CUSTOM_ACTIVITY_OUTCOME_NAME
+            ))
+        ) AS MD5_HASH,
+
+        INSERT_DATE
+
+    FROM OUTCOME_VALUES
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY
+            CUSTOM_ACTIVITY_ID,
+            CUSTOM_ACTIVITY_OUTCOME_ID,
+            CUSTOM_ACTIVITY_OUTCOME_NAME
+        ORDER BY INSERT_DATE DESC
+    ) = 1
+
+) S
+
+ON T.CUSTOM_ACTIVITY_ID = S.CUSTOM_ACTIVITY_ID
+
+AND T.CUSTOM_ACTIVITY_OUTCOME_ID =
+    S.CUSTOM_ACTIVITY_OUTCOME_ID
+
+AND T.CUSTOM_ACTIVITY_OUTCOME_NAME =
+    S.CUSTOM_ACTIVITY_OUTCOME_NAME
+
+WHEN MATCHED
+AND T.MD5_HASH IS DISTINCT FROM S.MD5_HASH
+
+THEN UPDATE SET
+    T.CUSTOM_ACTIVITY_NAME = S.CUSTOM_ACTIVITY_NAME,
+    T.MD5_HASH = S.MD5_HASH,
+    T.UPDATE_DATE = CURRENT_TIMESTAMP()
+
+WHEN NOT MATCHED THEN INSERT (
+
+    CUSTOM_ACTIVITY_ID,
+    CUSTOM_ACTIVITY_NAME,
+    CUSTOM_ACTIVITY_OUTCOME_ID,
+    CUSTOM_ACTIVITY_OUTCOME_NAME,
+    MD5_HASH,
+    INSERT_DATE,
+    UPDATE_DATE
+
+)
+
+VALUES (
+
+    S.CUSTOM_ACTIVITY_ID,
+    S.CUSTOM_ACTIVITY_NAME,
+    S.CUSTOM_ACTIVITY_OUTCOME_ID,
+    S.CUSTOM_ACTIVITY_OUTCOME_NAME,
+    S.MD5_HASH,
+    S.INSERT_DATE,
+    CURRENT_TIMESTAMP()
+
+);
+
+-- STEP 11.23: Populate custom activity details
+
+MERGE INTO SALES_ANALYTICS.SILVER
+    .CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS T
+
+USING (
+
+    SELECT
+        JSON_OBJECT:"lead_id"::VARCHAR
+            AS LEAD_ID,
+
+        JSON_OBJECT:"id"::VARCHAR
+            AS ACTIVITY_ID,
+
+        TRY_TO_TIMESTAMP_NTZ(
+            JSON_OBJECT:"activity_at"::VARCHAR
+        ) AS ACTIVITY_AT,
+
+        JSON_OBJECT AS WRAPPED_ACTIVITIES,
+
+        MD5(TO_JSON(JSON_OBJECT)) AS MD5_HASH,
+
+        INSERT_DATE
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+    WHERE JSON_OBJECT:"_type"::VARCHAR
+        = 'CustomActivity'
+
+    AND JSON_OBJECT:"id"::VARCHAR IS NOT NULL
+
+    AND JSON_OBJECT:"lead_id"::VARCHAR IS NOT NULL
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY
+            JSON_OBJECT:"lead_id"::VARCHAR,
+            JSON_OBJECT:"id"::VARCHAR
+        ORDER BY
+            TRY_TO_TIMESTAMP_NTZ(
+                JSON_OBJECT:"date_updated"::VARCHAR
+            ) DESC NULLS LAST,
+            INSERT_DATE DESC,
+            MD5(TO_JSON(JSON_OBJECT)) DESC
+    ) = 1
+
+) S
+
+ON T.LEAD_ID = S.LEAD_ID
+AND T.ACTIVITY_ID = S.ACTIVITY_ID
+
+WHEN MATCHED
+AND T.MD5_HASH IS DISTINCT FROM S.MD5_HASH
+
+THEN UPDATE SET
+    T.ACTIVITY_AT = S.ACTIVITY_AT,
+    T.WRAPPED_ACTIVITIES = S.WRAPPED_ACTIVITIES,
+    T.MD5_HASH = S.MD5_HASH,
+    T.UPDATE_DATE = CURRENT_TIMESTAMP()
+
+WHEN NOT MATCHED THEN INSERT (
+
+    MD5_HASH,
+    INSERT_DATE,
+    UPDATE_DATE,
+    LEAD_ID,
+    ACTIVITY_ID,
+    ACTIVITY_AT,
+    WRAPPED_ACTIVITIES
+
+)
+
+VALUES (
+
+    S.MD5_HASH,
+    S.INSERT_DATE,
+    CURRENT_TIMESTAMP(),
+    S.LEAD_ID,
+    S.ACTIVITY_ID,
+    S.ACTIVITY_AT,
+    S.WRAPPED_ACTIVITIES
+
+);
+
+
+-- STEP 11.24: Correct custom activity IDs
+
+UPDATE SALES_ANALYTICS.SILVER
+    .LEAD_ACTIVITIES_PROCESSED T
+
+SET
+    CUSTOM_ACTIVITY_ID = S.CUSTOM_ACTIVITY_ID,
+    UPDATE_DATE = CURRENT_TIMESTAMP()
+
+FROM (
+
+    SELECT
+        JSON_OBJECT:"id"::VARCHAR
+            AS ACTIVITY_ID,
+
+        JSON_OBJECT:"lead_id"::VARCHAR
+            AS LEAD_ID,
+
+        JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+            AS CUSTOM_ACTIVITY_ID
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEAD_ACTIVITIES_PROCESSED_TRANSIENT
+
+    WHERE JSON_OBJECT:"_type"::VARCHAR
+        = 'CustomActivity'
+
+    AND JSON_OBJECT:"custom_activity_type_id"::VARCHAR
+        IS NOT NULL
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY
+            JSON_OBJECT:"lead_id"::VARCHAR,
+            JSON_OBJECT:"id"::VARCHAR
+        ORDER BY
+            TRY_TO_TIMESTAMP_NTZ(
+                JSON_OBJECT:"date_updated"::VARCHAR
+            ) DESC NULLS LAST,
+            INSERT_DATE DESC,
+            MD5(TO_JSON(JSON_OBJECT)) DESC
+    ) = 1
+
+) S
+
+WHERE T.ACTIVITY_ID = S.ACTIVITY_ID
+
+AND T.LEAD_ID = S.LEAD_ID
+
+AND T.CUSTOM_ACTIVITY_ID
+    IS DISTINCT FROM S.CUSTOM_ACTIVITY_ID;
+
+
+    -- STEP 11.25: Refresh Silver summary staging table
+
+INSERT OVERWRITE INTO SALES_ANALYTICS.SILVER
+    .LEADS_ACTIVITIES_SUMMARY_TRANSIENT
+(
+    ACTIVITY_ID,
+    LEAD_ID,
+    CONTACT_ID,
+    USER_ID,
+    TYPE,
+    TEXT,
+    CREATED_BY_NAME,
+    UPDATED_BY_NAME,
+    ATTENDEES,
+    CUSTOM_ACTIVITY_ID,
+    MEETING_STARTS_AT,
+    MEETING_END_AT,
+    MEETING_STATUS,
+    ACTIVITY_AT,
+    DATE_CREATED,
+    DATE_UPDATED,
+    CREATED_BY_USER,
+    UPDATED_BY_USER,
+    INSERT_DATE,
+    UPDATE_DATE,
+    MD5_HASH
+)
+
+SELECT
+    ACTIVITY_ID,
+    LEAD_ID,
+    CONTACT_ID,
+    USER_ID,
+    TYPE,
+    TEXT,
+    CREATED_BY_NAME,
+    UPDATED_BY_NAME,
+    ATTENDEES,
+    CUSTOM_ACTIVITY_ID,
+    MEETING_STARTS_AT,
+    MEETING_END_AT,
+    MEETING_STATUS,
+    ACTIVITY_AT,
+    DATE_CREATED,
+    DATE_UPDATED,
+    CREATED_BY_USER,
+    UPDATED_BY_USER,
+    INSERT_DATE,
+    UPDATE_DATE,
+    MD5_HASH
+
+FROM SALES_ANALYTICS.SILVER
+    .LEAD_ACTIVITIES_PROCESSED;
+
+
+    -- STEP 11.26: Populate final Silver summary
+
+INSERT OVERWRITE INTO SALES_ANALYTICS.SILVER
+    .LEADS_ACTIVITIES_SUMMARY
+(
+    ACTIVITY_ID,
+    LEAD_ID,
+    CONTACT_ID,
+    USER_ID,
+    TYPE,
+    TEXT,
+    CREATED_BY_NAME,
+    UPDATED_BY_NAME,
+    ATTENDEES,
+    CUSTOM_ACTIVITY_ID,
+    MEETING_STARTS_AT,
+    MEETING_END_AT,
+    MEETING_STATUS,
+    ACTIVITY_AT,
+    DATE_CREATED,
+    DATE_UPDATED,
+    CREATED_BY_USER,
+    UPDATED_BY_USER,
+    INSERT_DATE,
+    UPDATE_DATE,
+    WRAPPED_ACTIVITIES,
+    CUSTOM_ACTIVITY,
+    CUSTOM_ACTIVITY_OUTCOME_NAME,
+    CUSTOM_ACTIVITY_OUTCOME,
+    DEA_INTERNAL_NAME,
+    DEA_INTERNAL_EMAIL
+)
+
+WITH ACTIVITY_DICTIONARY AS (
+
+    SELECT
+        CUSTOM_ACTIVITY_ID,
+        MAX(CUSTOM_ACTIVITY_NAME)
+            AS CUSTOM_ACTIVITY_NAME
+
+    FROM SALES_ANALYTICS.SILVER
+        .CUSTOM_ACTIVITY_FIELD_DICTIONARY
+
+    GROUP BY CUSTOM_ACTIVITY_ID
+
+),
+
+CRM_USERS AS (
+
+    SELECT
+        USER_ID,
+        FIRST_NAME,
+        LAST_NAME,
+        EMAIL
+
+    FROM SALES_ANALYTICS.SILVER
+        .CLOSE_CRM_USERS_PROCESSED
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY USER_ID
+        ORDER BY DATE_UPDATED DESC NULLS LAST,
+                 INSERT_DATE DESC
+    ) = 1
+
+),
+
+CUSTOM_DETAILS AS (
+
+    SELECT
+        LEAD_ID,
+        ACTIVITY_ID,
+        WRAPPED_ACTIVITIES
+
+    FROM SALES_ANALYTICS.SILVER
+        .CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY LEAD_ID, ACTIVITY_ID
+        ORDER BY UPDATE_DATE DESC NULLS LAST,
+                 INSERT_DATE DESC
+    ) = 1
+
+)
+
+SELECT
+    A.ACTIVITY_ID,
+    A.LEAD_ID,
+    A.CONTACT_ID,
+    A.USER_ID,
+    A.TYPE,
+    A.TEXT,
+    A.CREATED_BY_NAME,
+    A.UPDATED_BY_NAME,
+    A.ATTENDEES,
+
+    COALESCE(
+        A.CUSTOM_ACTIVITY_ID,
+        C.WRAPPED_ACTIVITIES:
+            "custom_activity_type_id"::VARCHAR
+    ),
+
+    A.MEETING_STARTS_AT,
+    A.MEETING_END_AT,
+    A.MEETING_STATUS,
+    A.ACTIVITY_AT,
+    A.DATE_CREATED,
+    A.DATE_UPDATED,
+    A.CREATED_BY_USER,
+    A.UPDATED_BY_USER,
+    A.INSERT_DATE,
+    CURRENT_TIMESTAMP(),
+
+    C.WRAPPED_ACTIVITIES,
+
+    D.CUSTOM_ACTIVITY_NAME,
+
+    NULL AS CUSTOM_ACTIVITY_OUTCOME_NAME,
+
+    NULL AS CUSTOM_ACTIVITY_OUTCOME,
+
+    NULLIF(
+        TRIM(
+            COALESCE(U.FIRST_NAME, '') || ' ' ||
+            COALESCE(U.LAST_NAME, '')
+        ),
+        ''
+    ) AS DEA_INTERNAL_NAME,
+
+    U.EMAIL AS DEA_INTERNAL_EMAIL
+
+FROM SALES_ANALYTICS.SILVER
+    .LEADS_ACTIVITIES_SUMMARY_TRANSIENT A
+
+LEFT JOIN CUSTOM_DETAILS C
+    ON A.ACTIVITY_ID = C.ACTIVITY_ID
+    AND A.LEAD_ID = C.LEAD_ID
+
+LEFT JOIN ACTIVITY_DICTIONARY D
+    ON COALESCE(
+        A.CUSTOM_ACTIVITY_ID,
+        C.WRAPPED_ACTIVITIES:
+            "custom_activity_type_id"::VARCHAR
+    ) = D.CUSTOM_ACTIVITY_ID
+
+LEFT JOIN CRM_USERS U
+    ON A.USER_ID = U.USER_ID;
+
+
+    -- STEP 11.27: Populate custom activity outcomes
+
+UPDATE SALES_ANALYTICS.SILVER
+    .LEADS_ACTIVITIES_SUMMARY T
+
+SET
+    CUSTOM_ACTIVITY_OUTCOME_NAME = S.OUTCOME_NAME,
+    CUSTOM_ACTIVITY_OUTCOME = S.OUTCOME_VALUE,
+    UPDATE_DATE = CURRENT_TIMESTAMP()
+
+FROM (
+
+    SELECT
+        A.LEAD_ID,
+        A.ACTIVITY_ID,
+
+        D.FIELD_NAME AS OUTCOME_NAME,
+
+        GET(
+            A.WRAPPED_ACTIVITIES,
+            D.CUSTOM_FIELD_KEY
+        )::VARCHAR AS OUTCOME_VALUE
+
+    FROM SALES_ANALYTICS.SILVER
+        .LEADS_ACTIVITIES_SUMMARY A
+
+    INNER JOIN SALES_ANALYTICS.SILVER
+        .CUSTOM_ACTIVITY_FIELD_DICTIONARY D
+
+        ON A.CUSTOM_ACTIVITY_ID
+            = D.CUSTOM_ACTIVITY_ID
+
+    WHERE A.TYPE = 'CustomActivity'
+
+    AND D.FIELD_NAME ILIKE '%outcome%'
+
+    AND GET(
+        A.WRAPPED_ACTIVITIES,
+        D.CUSTOM_FIELD_KEY
+    ) IS NOT NULL
+
+    AND NOT IS_NULL_VALUE(
+        GET(
+            A.WRAPPED_ACTIVITIES,
+            D.CUSTOM_FIELD_KEY
+        )
+    )
+
+    AND TYPEOF(
+        GET(
+            A.WRAPPED_ACTIVITIES,
+            D.CUSTOM_FIELD_KEY
+        )
+    ) = 'VARCHAR'
+
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY A.LEAD_ID, A.ACTIVITY_ID
+        ORDER BY
+            A.DATE_UPDATED DESC NULLS LAST,
+            A.INSERT_DATE DESC,
+            D.FIELD_NAME,
+            D.CUSTOM_FIELD_KEY,
+            OUTCOME_VALUE
+    ) = 1
+
+) S
+
+WHERE T.LEAD_ID = S.LEAD_ID
+
+AND T.ACTIVITY_ID = S.ACTIVITY_ID
+
+AND T.TYPE = 'CustomActivity'
+
+AND (
+    T.CUSTOM_ACTIVITY_OUTCOME_NAME
+        IS DISTINCT FROM S.OUTCOME_NAME
+
+    OR T.CUSTOM_ACTIVITY_OUTCOME
+        IS DISTINCT FROM S.OUTCOME_VALUE
+);
+
+-- STEP 11.28: Final Silver layer validation
+
+SELECT
+    'CLOSE_CRM_USERS_PROCESSED' AS TABLE_NAME,
+    COUNT(*) AS TOTAL_RECORDS
+FROM SALES_ANALYTICS.SILVER.CLOSE_CRM_USERS_PROCESSED
+
+UNION ALL
+
+SELECT
+    'CUSTOM_ACTIVITIES',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITIES
+
+UNION ALL
+
+SELECT
+    'CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.CUSTOM_ACTIVITIES_ALL_LEADS_DETAILS
+
+UNION ALL
+
+SELECT
+    'LEAD_ACTIVITIES_PROCESSED',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_PROCESSED
+
+UNION ALL
+
+SELECT
+    'LEAD_ACTIVITIES_EMAIL',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEAD_ACTIVITIES_EMAIL
+
+UNION ALL
+
+SELECT
+    'LEADS_ACTIVITIES_SUMMARY',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEADS_ACTIVITIES_SUMMARY
+
+UNION ALL
+
+SELECT
+    'SUMMARY_WITH_CUSTOM_ACTIVITY_NAME',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEADS_ACTIVITIES_SUMMARY
+WHERE CUSTOM_ACTIVITY IS NOT NULL
+
+UNION ALL
+
+SELECT
+    'SUMMARY_WITH_OUTCOME',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEADS_ACTIVITIES_SUMMARY
+WHERE CUSTOM_ACTIVITY_OUTCOME IS NOT NULL
+
+UNION ALL
+
+SELECT
+    'SUMMARY_WITH_CRM_USER',
+    COUNT(*)
+FROM SALES_ANALYTICS.SILVER.LEADS_ACTIVITIES_SUMMARY
+WHERE DEA_INTERNAL_NAME IS NOT NULL;
