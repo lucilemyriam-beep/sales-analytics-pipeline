@@ -95,18 +95,22 @@ Historical activity deduplication and business logic are applied to support repo
 The Streamlit application provides four analytical reports.
 
 ### Inbound Setter Daily Report
+<img width="892" height="1186" alt="image" src="https://github.com/user-attachments/assets/74c2f7fc-faa9-45ce-9f82-81294bbcaaec" />
 
 Tracks inbound appointments, attendance, strategy call bookings, conversions, and sales performance.
 
 ### Outbound Setter Daily Report
+<img width="861" height="1200" alt="image" src="https://github.com/user-attachments/assets/5a58969b-4720-48bc-8782-9a5062b70b1c" />
 
 Tracks outbound prospecting, dialing activities, appointments, attendance, conversions, and sales performance.
 
 ### Closer Monthly Report
+<img width="865" height="1141" alt="image" src="https://github.com/user-attachments/assets/75b9a744-4514-4cd3-8d8f-ce458f302644" />
 
 Provides monthly insights into closer performance and sales outcomes.
 
 ### Objections Faced Daily Report
+<img width="854" height="1129" alt="image" src="https://github.com/user-attachments/assets/23762d38-455c-4569-9acb-fff983430e5b" />
 
 Supports the analysis of sales objections encountered during customer interactions.
 
