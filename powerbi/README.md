@@ -118,7 +118,30 @@ The Power BI deliverable contains eight interactive reporting pages.
 
 ## 7. Dashboard Screenshots
 
-Dashboard screenshots will be included in the screenshots directory after reviewing and removing confidential information.
+### 7.1 Inbound Setter Daily Report
+<img width="2084" height="1160" alt="image" src="https://github.com/user-attachments/assets/45c62521-b100-447e-9d92-ce7183a36bba" />
+
+### 7.2 Inbound Daily Trends & Details
+<img width="2082" height="1157" alt="image" src="https://github.com/user-attachments/assets/17a40d9d-39e5-4f84-8be0-31177564fbfd" />
+
+### 7.3 Outbound Setter Daily Report
+<img width="2087" height="1157" alt="image" src="https://github.com/user-attachments/assets/4c4cb644-d65d-4c1f-854e-99cadb617620" />
+
+### 7.4 Outbound Daily Trends & Details
+<img width="2081" height="1157" alt="image" src="https://github.com/user-attachments/assets/86d4dc2e-dfe1-4276-b50f-8c01b2066456" />
+
+### 7.5 Closer Monthly Report
+<img width="2086" height="1161" alt="image" src="https://github.com/user-attachments/assets/09467adc-40bd-43ea-b0d8-ab5963c086af" />
+
+### 7.6 Closer Monthly Trends & Details
+<img width="2091" height="1154" alt="image" src="https://github.com/user-attachments/assets/95198dd9-0bfe-412c-a875-84b2f559eb55" />
+
+### 7.7 Objections Faced Daily Report
+<img width="2085" height="1163" alt="image" src="https://github.com/user-attachments/assets/ac549bce-62cd-4822-9563-a802b6cbf80d" />
+
+### 7.8 Objections Daily Trends & Details
+<img width="2086" height="1163" alt="image" src="https://github.com/user-attachments/assets/c489e645-e7cc-468a-93cb-6e27143b3090" />
+
 
 ## 8. Quality Assurance and Validation
 
