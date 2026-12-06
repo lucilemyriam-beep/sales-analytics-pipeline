@@ -4,4 +4,5 @@ This directory contains the system architecture diagram and Entity Relationship 
 
 The architecture illustrates the end-to-end integration of PostgreSQL, AWS Glue, Amazon S3, Snowflake Medallion Architecture, automated orchestration, and Streamlit reporting.
 
-The original Draw.io files are retained for future maintenance and SME review.
+<img width="1665" height="1293" alt="image" src="https://github.com/user-attachments/assets/da903149-4814-44ae-b594-ec5b1b1b7d44" />
+
