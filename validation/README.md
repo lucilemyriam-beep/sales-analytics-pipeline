@@ -79,3 +79,30 @@ Any failed execution, missing evidence, manual intervention, or data quality iss
 - Overall validation status: Pending
 
 This document will be updated throughout the validation period.
+
+Day 1 validation documentation
+
+Day 1 — December 5, 2026
+Execution Results
+Component	Result
+AWS Glue extraction	SUCCESS
+AWS Glue execution duration	13 minutes 51 seconds
+AWS Glue retries	0
+Snowflake Bronze processing	SUCCESS
+Snowflake Silver processing	SUCCESS
+Snowflake Gold layer	VIEWS_READY
+Snowflake execution duration	4 minutes 47 seconds
+Overall Snowflake status	SUCCESS
+Snowflake error message	None
+Batch ID	20261205T130052_0d761cd2
+
+Validation Summary
+The December 5 AWS Glue extraction and Snowflake pipeline executions completed successfully at their expected scheduled times. Bronze ingestion and Silver transformation reported success, and the Gold reporting views were marked ready.
+
+Additional checks for manifest reconciliation, completion markers, and dashboard availability are pending independent verification.
+AWS Glue Execution Evidence
+<img width="1650" height="1255" alt="image" src="https://github.com/user-attachments/assets/8c2ff77c-173d-476b-b321-917722a93ec8" />
+
+Snowflake Pipeline Execution Evidence
+<img width="1661" height="1285" alt="image" src="https://github.com/user-attachments/assets/4eb4f384-2593-4ea4-a8ec-bc937471ed25" />
+
