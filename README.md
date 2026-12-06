@@ -4,7 +4,7 @@
 
 This project implements an end-to-end automated data engineering pipeline designed to transform raw Customer Relationship Management (CRM) data into actionable sales performance insights.
 
-The solution integrates PostgreSQL, AWS cloud services, Snowflake Medallion Architecture, and Streamlit to support centralized data processing, automated reporting, and business intelligence.
+The solution integrates PostgreSQL, AWS cloud services, Snowflake Medallion Architecture, Microsoft Power BI Desktop, and Streamlit to support centralized data processing, automated pipeline execution, interactive reporting, and business intelligence.
 
 ## 2. Business Objectives
 
@@ -30,7 +30,7 @@ The solution integrates PostgreSQL, AWS cloud services, Snowflake Medallion Arch
 | Snowflake | Cloud data warehouse |
 | SQL | Data transformation and analytics |
 | Snowflake Tasks | Scheduled warehouse processing |
-| Streamlit | Interactive analytics dashboard |
+| Microsoft Power BI Desktop | Interactive business intelligence reporting and sales performance visualization |
 | GitHub | Version control and project documentation |
 
 ## 4. System Architecture
@@ -144,23 +144,62 @@ The project incorporates data quality and monitoring mechanisms, including:
 The automated pipeline is undergoing seven-day operational validation.
 
 ## 9. Repository Structure
-
 ```text
 sales-analytics-pipeline/
-├── README.md
-├── .gitignore
+│
+├── AWS/
+│
 ├── architecture/
-├── aws/
+│
+├── documentation/
+│
+├── powerbi/
+│   └── README.md
+│
 ├── snowflake/
+│   ├── automation/
+│   │   └── 15_automate_daily_pipeline.sql
+│   │
 │   ├── bronze/
-│   ├── silver/
+│   │   ├── 01_create_database_schemas.sql
+│   │   ├── 02_create_bronze_tables.sql
+│   │   ├── 03_create_storage_integration.sql
+│   │   ├── 04_create_file_format_stage.sql
+│   │   ├── 05_inspect_staged_data.sql
+│   │   ├── 06_load_bronze_tables.sql
+│   │   ├── 07_validate_bronze_tables.sql
+│   │   ├── 08_inspect_bronze_json.sql
+│   │   └── 12_load_full_historical_data.sql
+│   │
 │   ├── gold/
-│   └── automation/
+│   │   └── 14_create_gold_views.sql
+│   │
+│   └── silver/
+│       ├── 09_create_json_repair_udf.sql
+│       ├── 10_create_silver_tables.sql
+│       ├── 11_populate_silver_tables.sql
+│       └── 13_process_historical_silver.sql
+│
 ├── streamlit/
+│   └── streamlit_app.py
+│
 ├── validation/
-├── screenshots/
-└── documentation/
+│   └── README.md
+│
+├── .gitignore
+└── README.md
 ```
+
+### Repository Navigation
+
+- [AWS](AWS/) — Automated data extraction and scheduling.
+- [Architecture](architecture/) — System architecture and design.
+- [Documentation](documentation/) — Technical documentation and source-to-target mapping.
+- [Snowflake](snowflake/) — Bronze, Silver, Gold, and automation SQL scripts.
+- [Power BI](powerbi/) — Business intelligence dashboard documentation and screenshots.
+- [Streamlit](streamlit/) — Interactive sales analytics application.
+- [Validation](validation/) — Seven-day automated pipeline validation documentation.
+
 
 ## 10. Security and Access Management
 
