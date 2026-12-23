@@ -247,3 +247,76 @@ Supporting screenshots document:
 **Validation review date:** December 14, 2026
 
 **Automated execution validation:** PASSED — 100%
+
+
+---
+
+## Additional Validation — SME Business Reporting and AWS QuickSight
+
+### Business Report Validation
+
+The four business reporting models were reviewed against project requirements and SME-provided SQL references:
+
+| Business Report | Reporting Frequency | Implementation Status |
+|---|---|---|
+| Outbound Setter | Daily | Implemented |
+| Inbound Setter | Daily | Implemented |
+| Closer | Monthly | Implemented |
+| Objections Faced | Daily | Implemented |
+
+### SME Guidance
+
+The SME advised focusing on the project requirements and previously shared SQL references while excluding unnecessary additional columns from the reference CSV files.
+
+The validation approach focused on required reporting fields, business logic, KPI calculations, and reporting functionality.
+
+### QuickSight Implementation
+
+The following activities were completed:
+
+- Snowflake RSA key-pair authentication.
+- Secure QuickSight data source configuration.
+- Reporting role and permission configuration.
+- Creation of four reporting datasets.
+- Development of four interactive dashboards.
+- Dashboard filter and visualization testing.
+- Publication of all four dashboards.
+- Documentation of dashboard implementation.
+
+### Validation SQL Scripts
+
+| Script | Purpose |
+|---|---|
+| [16_sme_report_validation.sql](16_sme_report_validation.sql) | SME-guided business report validation |
+| [19_quicksight_dashboard_validation.sql](19_quicksight_dashboard_validation.sql) | QuickSight reporting validation |
+| [20_closer_dashboard_validation.sql](20_closer_dashboard_validation.sql) | Closer report validation |
+| [21_objections_dashboard_validation.sql](21_objections_dashboard_validation.sql) | Objections report validation |
+| [22_sme_final_report_reconciliation.sql](22_sme_final_report_reconciliation.sql) | Final report reconciliation and discrepancy investigation |
+
+### Known Limitations
+
+- Exact numerical reconciliation with every SME reference output has not been established.
+- Some historical CRM user payloads contain malformed serialization that remains unresolved.
+- Additional reference CSV columns outside the project requirements were excluded.
+- Successful pipeline execution does not guarantee complete source-to-target data reconciliation.
+
+### Final Validation Summary
+
+| Component | Status |
+|---|---|
+| Seven-day automated execution | Passed during recorded validation period |
+| Bronze, Silver and Gold implementation | Completed |
+| SME reference review | Completed |
+| Business reporting models | Implemented |
+| QuickSight connectivity | Completed |
+| Four QuickSight dashboards | Published |
+| Exact numerical reconciliation | Not fully established |
+| Historical JSON parsing exceptions | Documented |
+
+### Supporting Documentation
+
+- [Main Project Documentation](../README.md)
+- [System Architecture and ERD](../architecture/README.md)
+- [AWS QuickSight Dashboards](../quicksight/README.md)
+
+The project demonstrates an automated cloud data engineering pipeline with integrated business intelligence reporting, documented validation evidence, and transparent reporting limitations.
